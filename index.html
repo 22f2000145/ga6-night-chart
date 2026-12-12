@@ -93,7 +93,8 @@
   <p class="foot">
     Runs on GitHub Actions — your laptop can stay off. The agent opens the chart in headless Chromium,
     extracts the exact values, publishes <a href="report.json" target="_blank" rel="noopener">report.json</a>
-    and submits it. <span id="footStatus"></span>
+    and submits it. A watchdog runs every 30 minutes and restarts the watcher if it ever goes quiet.
+    <span id="footStatus"></span>
   </p>
 </div>
 
@@ -125,15 +126,21 @@ function ago(iso){
 
 function paint(s){
   const pill = $("pill"), txt = $("pillText"), note = $("note");
+  lastUpdated = s && s.updated ? s.updated : lastUpdated;
+  const ageSec = lastUpdated ? (Date.now() - new Date(lastUpdated).getTime()) / 1000 : null;
+
   pill.className = "pill idle";
   let label = "Watching — no chart open";
   if(!s){ label = "Waiting for first update…"; }
   else if(s.score >= 1){ pill.className = "pill done"; label = "Done — full mark recorded"; }
   else if(s.active){ pill.className = "pill open"; label = "Chart is OPEN — solving"; }
   else if(/error/i.test(s.note||"")){ pill.className = "pill err"; label = "Status check error"; }
+  if(ageSec !== null && ageSec > 2400 && !(s && s.score >= 1)){
+    pill.className = "pill err";
+    label = "No update for " + Math.round(ageSec / 60) + " min — watchdog will restart the watcher";
+  }
   txt.textContent = label;
 
-  lastUpdated = s && s.updated ? s.updated : lastUpdated;
   $("lastUtc").textContent = lastUpdated ? new Date(lastUpdated).toISOString().replace("T"," ").replace(".000Z"," UTC") : "—";
   $("lastLocal").textContent = fmtLocal(lastUpdated);
   $("ago").textContent = ago(lastUpdated);

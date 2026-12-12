@@ -37,6 +37,12 @@ costs a couple of requests at most.
 
 Without the secret the watcher runs exactly as before (direct parsing only).
 
+## Watchdog
+
+`ga6-watchdog` runs every 30 min. If `status.json` is older than 35 min (or missing),
+it dispatches `watch-ga6-chart` again, so a stalled schedule heals itself.
+It also stops once the score is 1 or the GA6 window has closed.
+
 ## Secrets
 
 - `GA6_QUERY` — the query string from the **Open your chart** link, i.e.
