@@ -24,13 +24,75 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.environ.get("OUT_DIR", HERE)
 
 P = {k: v[0] for k, v in urllib.parse.parse_qs(QUERY).items()}
+# Mask secrets in the GitHub Actions run log only — never written to logs.txt
 for secret in (P.get("quizSign"), P.get("email")):
-    if secret:
+    if secret and os.environ.get("GITHUB_ACTIONS"):
         print(f"::add-mask::{secret}")
+
+LOGFILE = os.path.join(HERE, "logs.txt")
+STATUSFILE = os.path.join(HERE, "status.json")
+LOG_MAX_LINES = 4000
+_log_writes = 0
+_SECRETS = [s for s in (P.get("quizSign"), P.get("email")) if s]
+_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+
+
+def redact(text):
+    """Never let the token or a student email reach the public logs."""
+    for sec in _SECRETS:
+        text = text.replace(sec, "<redacted>")
+    return _EMAIL_RE.sub("<email>", text)
+
+
+def _trim_log():
+    try:
+        with open(LOGFILE) as f:
+            lines = f.readlines()
+        if len(lines) > LOG_MAX_LINES:
+            with open(LOGFILE, "w") as f:
+                f.writelines(lines[-LOG_MAX_LINES:])
+    except Exception:
+        pass
 
 
 def log(*a):
-    print(time.strftime("%H:%M:%S"), *a, flush=True)
+    global _log_writes
+    line = redact(time.strftime("%Y-%m-%d %H:%M:%S") + " " + " ".join(str(x) for x in a))
+    print(line, flush=True)
+    try:
+        with open(LOGFILE, "a") as f:
+            f.write(line + "\n")
+        _log_writes += 1
+        if _log_writes % 500 == 0:
+            _trim_log()
+    except Exception:
+        pass
+
+
+def write_status(active=False, score=0, note=""):
+    try:
+        with open(STATUSFILE, "w") as f:
+            json.dump({"updated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                       "active": bool(active), "score": score, "note": note}, f, indent=1)
+    except Exception:
+        pass
+
+
+def git_commit(paths, msg):
+    """Add, commit and push the given files. Never raises on push failure."""
+    if DRY:
+        return
+    sh("git", "config", "user.name", "github-actions[bot]")
+    sh("git", "config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com")
+    sh("git", "add", *paths)
+    if subprocess.run(["git", "diff", "--cached", "--quiet"]).returncode == 0:
+        return
+    sh("git", "commit", "-q", "-m", msg)
+    for _ in range(5):
+        if subprocess.run(["git", "push"], capture_output=True).returncode == 0:
+            return
+        subprocess.run(["git", "pull", "--rebase"], capture_output=True)
+    log("push failed; will retry on next commit")
 
 
 def http(method, path, body=None, timeout=30):
@@ -296,17 +358,8 @@ def publish(result):
     if DRY:
         log("DRY_RUN: skipping git")
         return None
-    sh("git", "config", "user.name", "github-actions[bot]")
-    sh("git", "config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com")
-    sh("git", "add", "report.json", "README.md", "extract.txt")
-    if subprocess.run(["git", "diff", "--cached", "--quiet"]).returncode != 0:
-        sh("git", "commit", "-m", "Publish extracted chart values")
-        for _ in range(4):
-            if subprocess.run(["git", "push"], capture_output=True).returncode == 0:
-                break
-            sh("git", "pull", "--rebase")
-        else:
-            raise RuntimeError("push failed")
+    git_commit(["report.json", "README.md", "extract.txt", "logs.txt", "status.json"],
+               "Publish extracted chart values")
     sha = sh("git", "rev-parse", "HEAD")
     return f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/blob/{sha}/report.json"
 
@@ -332,15 +385,30 @@ def main():
         sys.exit("GA6_QUERY secret is missing")
     end, attempts, last = time.time() + POLL, 0, None
     log(f"polling /night-chart-status every {CHECK_INTERVAL}s for {POLL}s")
+    write_status(False, 0, "started")
+    n = 0
     while time.time() < end:
+        n += 1
         try:
             s = status()
         except Exception as e:  # noqa
-            log("status error:", type(e).__name__); time.sleep(CHECK_INTERVAL); continue
+            log("status error:", type(e).__name__)
+            write_status(False, 0, "status error")
+            if n % 30 == 0:
+                git_commit(["logs.txt", "status.json"], "Update activity log")
+            time.sleep(CHECK_INTERVAL); continue
         if s.get("score", 0) >= 1:
-            log("full mark already recorded - nothing to do"); return
+            log("full mark already recorded - nothing to do")
+            write_status(False, s.get("score", 0), "done")
+            git_commit(["logs.txt", "status.json"], "Update activity log")
+            return
         if not s.get("active"):
-            log("no chart open"); time.sleep(CHECK_INTERVAL); continue
+            log("no chart open")
+            write_status(False, s.get("score", 0), "no chart open")
+            if n % 30 == 0:  # ~every 15 min
+                git_commit(["logs.txt", "status.json"], "Update activity log")
+            time.sleep(CHECK_INTERVAL); continue
+        write_status(True, s.get("score", 0), "chart open")
         log(f"chart is OPEN (best so far {s.get('score')}, attempt {attempts + 1}/{MAX_ATTEMPTS})")
         if attempts < MAX_ATTEMPTS:
             attempts += 1

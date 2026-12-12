@@ -16,6 +16,15 @@ The status endpoint is polled **every 30 seconds** (`CHECK_SECONDS=30`, `time.sl
 Each job loops for ~5h55m and the schedule starts a new job every 5 hours, so a run is
 always active — the 30-second check never stops, even across GitHub's cron delays.
 
+## Live dashboard + log
+
+Public page: **https://22f2000145.github.io/ga6-night-chart/**
+
+It shows the current status (idle / chart open / done), the last check time, the
+score, and a **View log** button that loads `logs.txt` — every line the watcher
+wrote, including all 30-second checks. The agent commits `logs.txt` and
+`status.json` about every 15 minutes (token and emails are redacted).
+
 ## Secrets
 
 - `GA6_QUERY` — the query string from the **Open your chart** link, i.e.
