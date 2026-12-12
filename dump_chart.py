@@ -31,7 +31,7 @@ for secret in (P.get("quizSign"), P.get("email")):
 
 LOGFILE = os.path.join(HERE, "logs.txt")
 STATUSFILE = os.path.join(HERE, "status.json")
-LOG_MAX_LINES = 4000
+LOG_MAX_LINES = 60000
 _log_writes = 0
 _SECRETS = [s for s in (P.get("quizSign"), P.get("email")) if s]
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
@@ -394,7 +394,7 @@ def main():
         except Exception as e:  # noqa
             log("status error:", type(e).__name__)
             write_status(False, 0, "status error")
-            if n % 30 == 0:
+            if n % 10 == 0:
                 git_commit(["logs.txt", "status.json"], "Update activity log")
             time.sleep(CHECK_INTERVAL); continue
         if s.get("score", 0) >= 1:
@@ -405,7 +405,7 @@ def main():
         if not s.get("active"):
             log("no chart open")
             write_status(False, s.get("score", 0), "no chart open")
-            if n % 30 == 0:  # ~every 15 min
+            if n % 10 == 0:  # ~every 5 min
                 git_commit(["logs.txt", "status.json"], "Update activity log")
             time.sleep(CHECK_INTERVAL); continue
         write_status(True, s.get("score", 0), "chart open")
