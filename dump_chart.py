@@ -25,7 +25,7 @@ OUT = os.environ.get("OUT_DIR", HERE)
 
 P = {k: v[0] for k, v in urllib.parse.parse_qs(QUERY).items()}
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-flash-latest").strip()
+GEMINI_MODEL = (os.environ.get("GEMINI_MODEL") or "gemini-flash-latest").strip()
 # Mask secrets in the GitHub Actions run log only — never written to logs.txt
 for secret in (P.get("quizSign"), P.get("email"), GEMINI_KEY):
     if secret and os.environ.get("GITHUB_ACTIONS"):
@@ -358,7 +358,7 @@ def gemini_extract(dump, shots, partial, assignment_hint):
         f"Chart data: {json.dumps(page.get('libs', {}))[:12000]}"
     )
     parts = [{"text": prompt}]
-    if shots:
+    if shots and len(shots[0]) < 8_000_000:
         try:
             parts.append({"inline_data": {"mime_type": "image/png",
                                           "data": base64.b64encode(shots[0]).decode()}})
