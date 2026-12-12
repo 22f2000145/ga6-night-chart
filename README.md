@@ -22,7 +22,7 @@ bash check.sh
 | Layer | Behaviour |
 |---|---|
 | Poll interval | 30 s, exactly as the question page does |
-| Job length | ~5 h 55 m per run |
+| Job length | ~5 h 50 m per run |
 | Schedule | cron every 4 h → a run is always active or queued |
 | Concurrency | one running + one pending; clean hand-off |
 | Watchdog | every 30 min; re-dispatches if `status.json` is >35 min old |

@@ -93,7 +93,11 @@ def git_commit(paths, msg):
     for _ in range(5):
         if subprocess.run(["git", "push"], capture_output=True).returncode == 0:
             return
-        subprocess.run(["git", "pull", "--rebase"], capture_output=True)
+        r = subprocess.run(["git", "pull", "--rebase", "--autostash"], capture_output=True)
+        if r.returncode != 0:
+            subprocess.run(["git", "rebase", "--abort"], capture_output=True)
+            log("rebase conflict; will retry on next commit")
+            return
     log("push failed; will retry on next commit")
 
 
@@ -401,6 +405,17 @@ def gemini_extract(dump, shots, partial, assignment_hint):
     return None
 
 
+def expected_codes(objs):
+    """Largest set of date codes that appears as a labels/x axis anywhere in the dump."""
+    best = set()
+    for root in objs:
+        for o in walk(root):
+            if isinstance(o, list) and len(o) >= 3 and all(isinstance(c, str) and CODE.match(c) for c in o):
+                if len(o) > len(best):
+                    best = set(o)
+    return best
+
+
 def extract():
     # 1) questionData may itself be JSON
     code, ct, body = http("GET", "/questionData?" + QUERY)
@@ -415,16 +430,26 @@ def extract():
     text = dump["page"].get("text", "") + " " + " ".join(dump["tooltips"])
     values = direct_values(objs)
     if len(values) < 3:
-        values = text_values(collect_strings(objs, [text]))
+        tv = text_values(collect_strings(objs, [text]))
+        if len(tv) > len(values):
+            values = tv
     assignment = find_assignment(objs, dump["page"].get("text", ""))
-    if len(values) < 3 or not assignment:
-        log(f"direct extraction incomplete (assignment={assignment!r}, dates={len(values)}); trying Gemini fallback")
+    expected = expected_codes(objs)
+    # Ask the LLM whenever we may be missing dates, not just when we found almost none:
+    # a partial answer that repeats every attempt is worse than a filled-in one.
+    need_llm = len(values) < 3 or not assignment or (expected and len(values) < len(expected))
+    if need_llm:
+        log(f"extraction incomplete (assignment={assignment!r}, "
+            f"{len(values)}/{len(expected) if expected else '?'} dates); trying Gemini fallback")
         llm = gemini_extract(dump, shots, values, assignment)
         if llm:
+            merged = dict(llm.get("values", {}))
+            merged.update(values)  # direct parsing wins on conflicts
+            if len(merged) >= len(values):
+                values = merged
             if not assignment and llm.get("assignment"):
                 assignment = llm["assignment"]
-            if len(llm.get("values", {})) > len(values):
-                values = llm["values"]
+            log(f"after fallback: {len(values)} dates")
     if not values or not assignment:
         raise RuntimeError(f"could not extract assignment/values (assignment={assignment!r}, dates={len(values)})")
     return {"assignment": assignment, "values": {k: int(round(v)) for k, v in values.items()}}
@@ -481,15 +506,26 @@ def main():
     log(f"polling /night-chart-status every {CHECK_INTERVAL}s for {POLL}s")
     write_status(False, 0, "started")
     n = 0
+    fails = 0
     while time.time() < end:
         n += 1
         try:
             s = status()
+            fails = 0
         except Exception as e:  # noqa
-            log("status error:", type(e).__name__)
+            fails += 1
+            msg = str(e)[:160]
+            log("status error:", type(e).__name__, msg)
             write_status(False, 0, "status error")
             if n % 15 == 0:
                 git_commit(["logs.txt", "status.json"], "Update activity log")
+            # Loud failure for a dead credential: GitHub emails the repo owner on a
+            # failed run, so this is an alarm, not a silent retry loop.
+            if fails >= 3 and re.search(r"HTTP (401|403)", msg):
+                log("AUTH FAILURE: GA6 rejected the quizSign — refresh the GA6_QUERY secret")
+                write_status(False, 0, "auth error")
+                git_commit(["logs.txt", "status.json"], "Record auth failure")
+                sys.exit(1)
             time.sleep(CHECK_INTERVAL); continue
         if s.get("score", 0) >= 1:
             log("full mark already recorded - nothing to do")

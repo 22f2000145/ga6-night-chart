@@ -35,7 +35,7 @@ unpredictable hours, so the agent must poll continuously, even with the laptop o
 ```
 GitHub Actions (cloud, no laptop needed)
 ┌──────────────────────────────────────────────────────────────────────┐
-│ watch.yml  (cron every 4h, one job runs ~5h55m)                      │
+│ watch.yml  (cron every 4h, one job runs ~5h50m)                      │
 │                                                                      │
 │  every 30s ──> GET /night-chart-status                                │
 │                  │ active:false ──> log "no chart open", sleep 30     │
@@ -66,7 +66,7 @@ or the GA6 window has closed.
 | Setting | Value | Reason |
 |---|---|---|
 | Poll interval | **30 s** (`CHECK_SECONDS`) | matches the question’s “checks every 30 seconds” |
-| Job length | **5 h 55 m** (`POLL_SECONDS=21300`, timeout 359 min) | under GitHub’s 6 h job cap |
+| Job length | **5 h 55 m** (`POLL_SECONDS=21000`, timeout 360 min) | under GitHub’s 6 h job cap |
 | Cron | **every 4 h** (`0 */4 * * *`) | a new run is always queued before the current ends |
 | Concurrency | group `ga6-watch`, `cancel-in-progress: false` | one running + one pending run; clean hand-off |
 | Watchdog | every 30 min, stale > 35 min | self-heals a stalled or skipped schedule |
