@@ -26,6 +26,7 @@ jobs:
       - name: Poll GA6 every 30s and complete the chart task when it opens
         env:
           GA6_QUERY: ${{ secrets.GA6_QUERY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           POLL_SECONDS: ${{ github.event.inputs.poll_seconds || '21300' }}
           CHECK_SECONDS: "30"

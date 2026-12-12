@@ -14,7 +14,7 @@ Secrets (environment, never committed):
 Other env: GITHUB_REPOSITORY, POLL_SECONDS (default 540), DRY_RUN=1 (no git/submit),
            GA6_BASE (default https://exam.sanand.workers.dev).
 """
-import json, os, re, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
+import base64, json, os, re, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 
 BASE = os.environ.get("GA6_BASE", "https://exam.sanand.workers.dev").rstrip("/")
 QUERY = os.environ.get("GA6_QUERY", "").lstrip("?")
@@ -24,8 +24,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.environ.get("OUT_DIR", HERE)
 
 P = {k: v[0] for k, v in urllib.parse.parse_qs(QUERY).items()}
+GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-flash-latest").strip()
 # Mask secrets in the GitHub Actions run log only — never written to logs.txt
-for secret in (P.get("quizSign"), P.get("email")):
+for secret in (P.get("quizSign"), P.get("email"), GEMINI_KEY):
     if secret and os.environ.get("GITHUB_ACTIONS"):
         print(f"::add-mask::{secret}")
 
@@ -33,7 +35,7 @@ LOGFILE = os.path.join(HERE, "logs.txt")
 STATUSFILE = os.path.join(HERE, "status.json")
 LOG_MAX_LINES = 60000
 _log_writes = 0
-_SECRETS = [s for s in (P.get("quizSign"), P.get("email")) if s]
+_SECRETS = [s for s in (P.get("quizSign"), P.get("email"), GEMINI_KEY) if s]
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 
 
@@ -107,6 +109,22 @@ def http(method, path, body=None, timeout=30):
             return r.status, r.headers.get("content-type", ""), r.read()
     except urllib.error.HTTPError as e:
         return e.code, e.headers.get("content-type", ""), e.read()
+
+
+def http_abs(method, url, body=None, headers=None, timeout=60):
+    req = urllib.request.Request(url, method=method)
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        req.add_header("Content-Type", "application/json")
+    for k, v in (headers or {}).items():
+        req.add_header(k, v)
+    req.add_header("User-Agent", "ga6-night-chart-watcher")
+    try:
+        with urllib.request.urlopen(req, data=data, timeout=timeout) as r:
+            return r.status, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
 
 
 def status():
@@ -315,6 +333,74 @@ def parse_json_safe(s):
         return None
 
 
+def gemini_extract(dump, shots, partial, assignment_hint):
+    """Optional fallback: ask Gemini to read the chart from the DOM dump + screenshot.
+
+    Only called when the direct parsers cannot find enough values. Uses the free
+    Google AI Studio tier (GEMINI_API_KEY). Never raises.
+    """
+    if not GEMINI_KEY:
+        return None
+    page = dump.get("page", {})
+    prompt = (
+        "You extract data from a web page that shows a chart of revenue per date, "
+        "with no CSV download. Date codes look like D01, D02, ... (D followed by digits).\n"
+        "Return ONLY minified JSON exactly in this shape:\n"
+        '{"assignment":"<assignment id if visible, else null>","values":{"D01":123,"D02":456}}\n'
+        "Rules: values are whole-dollar amounts exactly as displayed (strip $ and commas); "
+        "include EVERY date code you can determine, in any order; do not invent dates or numbers; "
+        "no prose, no markdown fences.\n"
+        "A screenshot of the rendered page is attached — read labels, tooltips and the page table from it.\n"
+        f"Assignment hint: {assignment_hint!r}\n"
+        f"Partial extraction so far: {json.dumps(partial)[:1500]}\n"
+        f"Page text: {page.get('text', '')[:6000]}\n"
+        f"Tooltips: {' | '.join(dump.get('tooltips', []))[:3000]}\n"
+        f"Chart data: {json.dumps(page.get('libs', {}))[:12000]}"
+    )
+    parts = [{"text": prompt}]
+    if shots:
+        try:
+            parts.append({"inline_data": {"mime_type": "image/png",
+                                          "data": base64.b64encode(shots[0]).decode()}})
+        except Exception:
+            pass
+    body = {"contents": [{"role": "user", "parts": parts}],
+            "generationConfig": {"temperature": 0, "responseMimeType": "application/json",
+                                 "maxOutputTokens": 2048}}
+    for model in dict.fromkeys([GEMINI_MODEL, "gemini-2.5-flash"]):
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+        try:
+            code, raw = http_abs("POST", url, body, {"x-goog-api-key": GEMINI_KEY}, timeout=120)
+        except Exception as e:  # network hiccup — stay quiet, direct parsing already tried
+            log("gemini fallback error:", type(e).__name__)
+            continue
+        if code != 200:
+            log(f"gemini fallback {model} HTTP {code}")
+            continue
+        d = parse_json_safe(raw.decode("utf8", "ignore")) or {}
+        if "error" in d:
+            log("gemini fallback error:", str(d["error"].get("message", ""))[:160])
+            continue
+        cand = (d.get("candidates") or [{}])[0]
+        txt = "".join(p.get("text", "") for p in cand.get("content", {}).get("parts", []))
+        obj = parse_json_safe(txt)
+        if obj is None:
+            m = re.search(r"\{.*\}", txt, re.S)
+            obj = parse_json_safe(m.group(0)) if m else None
+        if not isinstance(obj, dict):
+            log("gemini fallback: no JSON in reply")
+            continue
+        vals = {k: num(v) for k, v in (obj.get("values") or {}).items()
+                if CODE.match(str(k)) and num(v) is not None}
+        if not vals:
+            log("gemini fallback: no usable values")
+            continue
+        asg = obj.get("assignment") if isinstance(obj.get("assignment"), str) else None
+        log(f"gemini fallback ({d.get('modelVersion', model)}): {len(vals)} dates")
+        return {"assignment": asg, "values": vals}
+    return None
+
+
 def extract():
     # 1) questionData may itself be JSON
     code, ct, body = http("GET", "/questionData?" + QUERY)
@@ -331,6 +417,14 @@ def extract():
     if len(values) < 3:
         values = text_values(collect_strings(objs, [text]))
     assignment = find_assignment(objs, dump["page"].get("text", ""))
+    if len(values) < 3 or not assignment:
+        log(f"direct extraction incomplete (assignment={assignment!r}, dates={len(values)}); trying Gemini fallback")
+        llm = gemini_extract(dump, shots, values, assignment)
+        if llm:
+            if not assignment and llm.get("assignment"):
+                assignment = llm["assignment"]
+            if len(llm.get("values", {})) > len(values):
+                values = llm["values"]
     if not values or not assignment:
         raise RuntimeError(f"could not extract assignment/values (assignment={assignment!r}, dates={len(values)})")
     return {"assignment": assignment, "values": {k: int(round(v)) for k, v in values.items()}}

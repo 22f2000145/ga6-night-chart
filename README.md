@@ -25,6 +25,18 @@ score, and a **View log** button that loads `logs.txt` — every line the watche
 wrote, including all 30-second checks. The agent commits `logs.txt` and
 `status.json` about every 7–8 minutes (token and emails are redacted).
 
+## LLM fallback (optional, free)
+
+If the direct parsers (Chart.js / Plotly / ECharts / Highcharts / tooltips / JSON)
+cannot find enough date codes, the watcher asks **Gemini** (free Google AI Studio
+tier) to read the DOM dump + page screenshot. It is only called in that case, so it
+costs a couple of requests at most.
+
+- Secret `GEMINI_API_KEY` — key from https://aistudio.google.com/apikey (free, no card)
+- Optional `GEMINI_MODEL` env (default `gemini-flash-latest`, falls back to `gemini-2.5-flash`)
+
+Without the secret the watcher runs exactly as before (direct parsing only).
+
 ## Secrets
 
 - `GA6_QUERY` — the query string from the **Open your chart** link, i.e.
