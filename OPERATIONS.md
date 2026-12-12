@@ -66,12 +66,12 @@ or the GA6 window has closed.
 | Setting | Value | Reason |
 |---|---|---|
 | Poll interval | **30 s** (`CHECK_SECONDS`) | matches the question’s “checks every 30 seconds” |
-| Job length | **5 h 55 m** (`POLL_SECONDS=21000`, timeout 360 min) | under GitHub’s 6 h job cap |
+| Job length | **5 h 50 m** (`POLL_SECONDS=21000`, timeout 360 min) | under GitHub’s 6 h job cap |
 | Cron | **every 4 h** (`0 */4 * * *`) | a new run is always queued before the current ends |
 | Concurrency | group `ga6-watch`, `cancel-in-progress: false` | one running + one pending run; clean hand-off |
 | Watchdog | every 30 min, stale > 35 min | self-heals a stalled or skipped schedule |
 
-Because the job (5 h 55 m) is longer than the cron gap (4 h), a run is always active or queued.
+Because the job (5 h 50 m) is longer than the cron gap (4 h), a run is always active or queued.
 The only gap is the few seconds needed for the pending run to boot (~30–60 s every ~6 h).
 
 **Measured today:** 135+ consecutive checks, spacing 30–31 s, zero errors.
