@@ -394,7 +394,7 @@ def main():
         except Exception as e:  # noqa
             log("status error:", type(e).__name__)
             write_status(False, 0, "status error")
-            if n % 10 == 0:
+            if n % 15 == 0:
                 git_commit(["logs.txt", "status.json"], "Update activity log")
             time.sleep(CHECK_INTERVAL); continue
         if s.get("score", 0) >= 1:
@@ -405,7 +405,7 @@ def main():
         if not s.get("active"):
             log("no chart open")
             write_status(False, s.get("score", 0), "no chart open")
-            if n % 10 == 0:  # ~every 5 min
+            if n % 15 == 0:  # ~every 7-8 min
                 git_commit(["logs.txt", "status.json"], "Update activity log")
             time.sleep(CHECK_INTERVAL); continue
         write_status(True, s.get("score", 0), "chart open")

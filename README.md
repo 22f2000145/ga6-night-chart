@@ -23,7 +23,7 @@ Public page: **https://22f2000145.github.io/ga6-night-chart/**
 It shows the current status (idle / chart open / done), the last check time, the
 score, and a **View log** button that loads `logs.txt` — every line the watcher
 wrote, including all 30-second checks. The agent commits `logs.txt` and
-`status.json` about every 5 minutes (token and emails are redacted).
+`status.json` about every 7–8 minutes (token and emails are redacted).
 
 ## Secrets
 
