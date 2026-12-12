@@ -1,0 +1,23 @@
+# GA6 Night Chart — unattended watcher
+
+Polls the GA6 "The chart without a CSV" question (`q-night-chart-server`) every
+30 seconds from GitHub Actions, so it runs even when the laptop is off.
+
+When a chart window opens it:
+1. opens `/questionData` in headless Chromium (Playwright),
+2. dumps chart-library data, SVG/DOM nodes, hover tooltips and JSON responses,
+3. extracts the exact revenue per date code,
+4. writes `report.json` (+ `extract.txt`, `README.md`), commits and pushes,
+5. submits the commit permalink to the GA6 grader.
+
+## Secrets
+
+- `GA6_QUERY` — the query string from the **Open your chart** link, i.e.
+  `email=...&quizSign=...&questionId=q-night-chart-server` (URL-encoded).
+
+Never commit the token. It lives only in the repo's Actions secrets.
+
+## Manual run
+
+Actions → **watch-ga6-chart** → **Run workflow**. Set `DRY_RUN=1` locally to test
+extraction without committing or submitting.
