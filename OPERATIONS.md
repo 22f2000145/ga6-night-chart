@@ -19,6 +19,17 @@ whether a chart is open. When it is, you must read the revenue per date code (`D
 publish a `report.json` in a **public GitHub repo**, and submit the link. The window opens at
 unpredictable hours, so the agent must poll continuously, even with the laptop off.
 
+### Graded contract (from the question text)
+
+- `report.json` shape: `{"assignment": "<ID shown on the chart>", "values": {"D01": 12345}}`
+  with **whole-dollar integers**; missing or wrong dates score zero.
+- `README.md` and `extract.txt` must exist **at the same commit**; `extract.txt` should contain
+  the script or reproducible agent instructions (ours embeds the full `dump_chart.py`).
+- Submit a **public GitHub permalink to `report.json` at a commit, not a branch**:
+  `https://github.com/<user>/<repo>/blob/<COMMIT>/report.json`.
+- Do not publish sign-in links, tokens or student emails.
+- Retries are allowed while the window is open; the **best recorded score** counts (max 1 mark).
+
 ## 2. Architecture
 
 ```
@@ -219,6 +230,12 @@ The watchdog already goes idle automatically at the close date; disabling is for
 - Watchdog tested: fresh → “healthy”, stale → dispatch, score 1 → idle, missing status → dispatch.
 - Dashboard tested in headless Chromium: status renders, “View log” loads all lines, no console errors.
 - Secret-leak scan of public `logs.txt`: 0 occurrences of token or email.
+- **All three endpoints authenticated with the stored credentials** (live, 2026-12-12):
+  - `GET /night-chart-status` → `200 {"active":false,"score":0,...}`
+  - `GET /questionData` → `404 {"error":"No chart is currently available."}` (not `403 Unauthorized`)
+  - `POST /night-chart-submit` → `403 {"error":"No chart is currently available."}`
+    (authenticated; rejected only because the window is closed — not “Sign in again.”)
+- Public repo scan: 0 occurrences of the student email, quizSign or API key in tracked files.
 
 ## 14. Known limitations
 
