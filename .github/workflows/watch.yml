@@ -1,8 +1,8 @@
 name: watch-ga6-chart
 on:
   schedule:
-    # every 5 hours; each job below polls for ~5h55m so runs overlap => 30s checks never stop
-    - cron: "0 */5 * * *"
+    # every 4 hours; each job polls ~5h55m, so a run is always pending => 30s checks never stop
+    - cron: "0 */4 * * *"
   workflow_dispatch:
     inputs:
       poll_seconds:
