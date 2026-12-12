@@ -10,6 +10,12 @@ When a chart window opens it:
 4. writes `report.json` (+ `extract.txt`, `README.md`), commits and pushes,
 5. submits the commit permalink to the GA6 grader.
 
+## 30-second check
+
+The status endpoint is polled **every 30 seconds** (`CHECK_SECONDS=30`, `time.sleep(30)`).
+Each job loops for ~5h55m and the schedule starts a new job every 5 hours, so a run is
+always active — the 30-second check never stops, even across GitHub's cron delays.
+
 ## Secrets
 
 - `GA6_QUERY` — the query string from the **Open your chart** link, i.e.

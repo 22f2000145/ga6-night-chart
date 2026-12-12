@@ -323,37 +323,44 @@ def submit(url):
     return None
 
 
+CHECK_INTERVAL = int(os.environ.get("CHECK_SECONDS", "30"))
+MAX_ATTEMPTS = int(os.environ.get("MAX_ATTEMPTS", "8"))
+
+
 def main():
     if not QUERY or "quizSign" not in P:
         sys.exit("GA6_QUERY secret is missing")
     end, attempts, last = time.time() + POLL, 0, None
+    log(f"polling /night-chart-status every {CHECK_INTERVAL}s for {POLL}s")
     while time.time() < end:
         try:
             s = status()
         except Exception as e:  # noqa
-            log("status error:", type(e).__name__); time.sleep(30); continue
+            log("status error:", type(e).__name__); time.sleep(CHECK_INTERVAL); continue
         if s.get("score", 0) >= 1:
             log("full mark already recorded - nothing to do"); return
         if not s.get("active"):
-            log("no chart open"); time.sleep(30); continue
-        if attempts >= 3:
-            log("attempt limit reached for this run"); return
-        attempts += 1
-        log(f"chart is OPEN (attempt {attempts}, best so far {s.get('score')})")
-        try:
-            result = extract()
-            if result != last:
-                url = publish(result); last = result
-            if DRY:
-                print(json.dumps(result)); return
-            res = submit(url)
-            if res:
-                log(f"graded: {res.get('correct')}/{res.get('total')} exact, best mark {res.get('score')}")
-                if res.get("score", 0) >= 1:
-                    return
-        except Exception as e:  # noqa
-            log("attempt failed:", type(e).__name__, str(e)[:200])
-        time.sleep(15)
+            log("no chart open"); time.sleep(CHECK_INTERVAL); continue
+        log(f"chart is OPEN (best so far {s.get('score')}, attempt {attempts + 1}/{MAX_ATTEMPTS})")
+        if attempts < MAX_ATTEMPTS:
+            attempts += 1
+            try:
+                result = extract()
+                if result != last:
+                    url = publish(result); last = result
+                if DRY:
+                    print(json.dumps(result)); return
+                res = submit(url)
+                if res:
+                    log(f"graded: {res.get('correct')}/{res.get('total')} exact, best mark {res.get('score')}")
+                    if res.get("score", 0) >= 1:
+                        return
+            except Exception as e:  # noqa
+                log("attempt failed:", type(e).__name__, str(e)[:200])
+        else:
+            log("attempt cap reached; still watching status")
+        time.sleep(CHECK_INTERVAL)
+    log("poll window ended")
 
 
 if __name__ == "__main__":
