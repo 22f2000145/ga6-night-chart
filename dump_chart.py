@@ -35,6 +35,9 @@ CLAUDE_MODEL = os.environ.get("CLAUDE_MODEL", "sonnet")
 HOST = "actions" if os.environ.get("GITHUB_ACTIONS") else os.environ.get("WATCH_HOST", "aws")
 STANDBY = os.environ.get("STANDBY") == "1"
 STANDBY_STALE = int(os.environ.get("STANDBY_STALE", "900"))  # AWS commits every ~7.5 min
+GH_API = os.environ.get("GH_API", "https://api.github.com").rstrip("/")
+GH_READ_TOKEN = (os.environ.get("GH_TOKEN") or os.environ.get("GH_PUSH_TOKEN") or "").strip()
+PUSH_TOKEN = os.environ.get("GH_PUSH_TOKEN", "").strip()
 # Mask secrets in the GitHub Actions run log only — never written to logs.txt
 for secret in (P.get("quizSign"), P.get("email"), GEMINI_KEY, CLAUDE_TOKEN):
     if secret and os.environ.get("GITHUB_ACTIONS"):
@@ -44,15 +47,28 @@ LOGFILE = os.path.join(HERE, "logs.txt")
 STATUSFILE = os.path.join(HERE, "status.json")
 LOG_MAX_LINES = 60000
 _log_writes = 0
-_SECRETS = [s for s in (P.get("quizSign"), P.get("email"), GEMINI_KEY, CLAUDE_TOKEN) if s]
-_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+_SECRETS = [s for s in (P.get("quizSign"), P.get("email"), GEMINI_KEY, CLAUDE_TOKEN, GH_READ_TOKEN, PUSH_TOKEN,
+                        urllib.parse.quote(P.get("quizSign", ""), safe=""),
+                        urllib.parse.quote(P.get("email", ""), safe="")) if s and len(s) >= 6]
+_SECRETS.sort(key=len, reverse=True)
+_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+(@|%40)[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+# token shapes that must never reach the public repo, whatever their value
+SECRETISH = re.compile(r"quizSign=[A-Za-z0-9.%+/=_-]{20,}|v2\.\d{8,}\.[A-Za-z0-9+/=%_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}"
+                       r"|github_pat_[A-Za-z0-9_]{20,}|sk-ant-[A-Za-z0-9_-]{10,}|AIza[0-9A-Za-z_-]{20,}"
+                       r"|x-access-token:[A-Za-z0-9_]{20,}")
 
 
 def redact(text):
     """Never let the token or a student email reach the public logs."""
     for sec in _SECRETS:
         text = text.replace(sec, "<redacted>")
+    text = SECRETISH.sub("<redacted>", text)
     return _EMAIL_RE.sub("<email>", text)
+
+
+def leaks(text):
+    """True if text carries a known secret value (incl. the student email) or a token-shaped string."""
+    return any(sec in text for sec in _SECRETS) or bool(SECRETISH.search(text))
 
 
 def _trim_log():
@@ -90,14 +106,85 @@ def write_status(active=False, score=0, note=""):
         pass
 
 
+EVENTSFILE = os.path.join(HERE, "events.json")
+EVENTS_MAX = 60
+_last_event = {}
+
+
+def notify(kind, text, level="info", every=0):
+    """Record an event for the website's notification feed and publish it right away.
+
+    kind: short id (chart_open, graded, auth_error, ...); every: min seconds between repeats of this kind.
+    """
+    now = time.time()
+    if every and now - _last_event.get(kind, 0) < every:
+        return
+    _last_event[kind] = now
+    text = redact(str(text))[:300]
+    log(f"EVENT [{level}] {kind}: {text}")
+    try:
+        try:
+            with open(EVENTSFILE) as f:
+                ev = json.load(f)
+            ev = ev if isinstance(ev, list) else []
+        except Exception:
+            ev = []
+        ev.append({"id": f"{int(now * 1000)}-{HOST}", "t": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now)),
+                   "host": HOST, "level": level, "kind": kind, "text": text})
+        with open(EVENTSFILE, "w") as f:
+            json.dump(ev[-EVENTS_MAX:], f, indent=1)
+    except Exception:
+        pass
+    git_commit(["events.json", "status.json", "logs.txt"], f"Event: {kind}")
+
+
+_control = {"paused": False}
+
+
+def read_control():
+    """Kill switch: control.json in the repo, read fresh from the GitHub API. Keeps the last state on errors."""
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    hdr = {"Accept": "application/vnd.github.raw+json"}
+    if GH_READ_TOKEN:
+        hdr["Authorization"] = "Bearer " + GH_READ_TOKEN
+    try:
+        code, raw = http_abs("GET", f"{GH_API}/repos/{repo}/contents/control.json?ref=main", headers=hdr, timeout=15)
+        if code == 200:
+            c = json.loads(raw)
+            _control.update(paused=bool(c.get("paused")), by=str(c.get("by", ""))[:40], at=str(c.get("at", ""))[:30])
+        elif code == 404:
+            _control.update(paused=False)
+    except Exception:
+        pass
+    return _control
+
+
+def staged_leak():
+    """Name of a staged file whose added lines leak a secret, else None."""
+    diff = subprocess.run(["git", "diff", "--cached", "-U0", "--no-color"], capture_output=True, text=True).stdout
+    current = None
+    for line in diff.splitlines():
+        if line.startswith("+++ "):
+            current = line[6:] if line.startswith("+++ b/") else line[4:]
+        elif line.startswith("+") and leaks(line):
+            return current
+    return None
+
+
 def git_commit(paths, msg):
-    """Add, commit and push the given files. Never raises on push failure."""
+    """Add, commit and push the given files. Never raises on push failure. Refuses to commit a secret."""
     if DRY:
         return
     sh("git", "config", "user.name", "github-actions[bot]")
     sh("git", "config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com")
-    sh("git", "add", *paths)
+    sh("git", "add", "--", *[p for p in paths if os.path.exists(os.path.join(HERE, p))])
     if subprocess.run(["git", "diff", "--cached", "--quiet"]).returncode == 0:
+        return
+    bad = staged_leak()
+    if bad:
+        subprocess.run(["git", "reset", "-q"], capture_output=True)
+        subprocess.run(["git", "checkout", "--", bad], capture_output=True)
+        print(time.strftime("%H:%M:%S"), f"BLOCKED COMMIT: {bad} contained a secret; change discarded", flush=True)
         return
     sh("git", "commit", "-q", "-m", msg)
     for _ in range(5):
@@ -274,6 +361,10 @@ def walk(o):
             yield from walk(v)
 
 
+GEOMETRY = {"x", "y", "cx", "cy", "r", "width", "height", "x1", "x2", "y1", "y2", "dx", "dy", "rx", "ry",
+            "tag", "class", "id", "transform", "opacity", "stroke-width", "font-size"}
+
+
 def direct_values(objs):
     """Look for {D01: 123, ...} or [{date:'D01', revenue:123}, ...] in any structure."""
     best = {}
@@ -284,14 +375,21 @@ def direct_values(objs):
                 if len(vals) > len(best):
                     best = vals
             elif isinstance(o, list) and len(o) >= 3 and all(isinstance(r, dict) for r in o):
-                vals = {}
+                vals, strong = {}, set()
                 for r in o:
                     code = next((v for v in r.values() if isinstance(v, str) and CODE.match(v)), None)
-                    nums = [(k, num(v)) for k, v in r.items() if num(v) is not None and not CODE.match(str(k))]
+                    # SVG geometry (x/y/width/...) is never a value: an axis label <text y=245>D01</text>
+                    # must not overwrite the bar's data-value for D01.
+                    nums = [(k, num(v)) for k, v in r.items() if num(v) is not None and not CODE.match(str(k))
+                            and str(k).lower() not in GEOMETRY]
                     pref = [n for k, n in nums if re.search(r"rev|sales|amount|value|total|usd|dollar", k, re.I)]
-                    if code and (pref or nums):
-                        vals[code] = (pref or [n for _, n in nums])[-1]
-                if len(vals) > len(best):
+                    if not code or not (pref or nums):
+                        continue
+                    if pref:
+                        vals[code] = pref[-1]; strong.add(code)
+                    elif code not in strong:
+                        vals[code] = nums[-1][1]
+                if len(vals) > len(best) or (len(vals) == len(best) and strong and vals != best):
                     best = vals
     # parallel arrays: labels/x = ['D01',...] with a numeric list of the same length (Chart.js, Plotly, ECharts)
     for root in objs:
@@ -377,7 +475,7 @@ def parse_llm_answer(txt, who):
         log(f"{who} fallback: no JSON in reply")
         return None
     vals = {k: num(v) for k, v in (obj.get("values") or {}).items()
-            if CODE.match(str(k)) and num(v) is not None}
+            if CODE.match(str(k)) and num(v) is not None and 0 <= num(v) < 10 ** 9}
     if not vals:
         log(f"{who} fallback: no usable values")
         return None
@@ -386,6 +484,14 @@ def parse_llm_answer(txt, who):
         asg = None  # only plain ids reach the public report
     log(f"{who} fallback: {len(vals)} dates")
     return {"assignment": asg, "values": vals}
+
+
+def claude_env(home):
+    """Only what the CLI needs: no GA6 link, no GitHub token, an empty throwaway HOME (no settings/memory)."""
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": home, "LANG": "C.UTF-8",
+           "CLAUDE_CODE_OAUTH_TOKEN": CLAUDE_TOKEN, "DISABLE_AUTOUPDATER": "1",
+           "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
+    return env
 
 
 def claude_extract(dump, shots, partial, assignment_hint):
@@ -406,8 +512,7 @@ def claude_extract(dump, shots, partial, assignment_hint):
                  "--model", CLAUDE_MODEL, "--allowedTools", "Read(./chart.png)",
                  "--disallowedTools", "Bash", "Write", "Edit", "WebFetch", "WebSearch", "Task",
                  "--output-format", "text"],
-                cwd=d, capture_output=True, text=True, timeout=240,
-                env={**os.environ, "CLAUDE_CODE_OAUTH_TOKEN": CLAUDE_TOKEN})
+                cwd=d, capture_output=True, text=True, timeout=240, env=claude_env(d))
         if r.returncode != 0:
             log("claude fallback exit", r.returncode, (r.stderr or r.stdout)[-160:])
             return None
@@ -541,6 +646,8 @@ def sh(*a, **k):
 
 
 def publish(result):
+    if leaks(json.dumps(result)):
+        raise RuntimeError("report contained secret-looking text; not published")
     with open(os.path.join(OUT, "report.json"), "w") as f:
         json.dump(result, f, indent=1, sort_keys=True)
         f.write("\n")
@@ -580,10 +687,10 @@ def primary_alive():
     """True while the AWS watcher has published status.json within STANDBY_STALE seconds."""
     repo = os.environ.get("GITHUB_REPOSITORY", "")
     hdr = {"Accept": "application/vnd.github.raw+json"}
-    if os.environ.get("GH_TOKEN"):
-        hdr["Authorization"] = "Bearer " + os.environ["GH_TOKEN"]
+    if GH_READ_TOKEN:
+        hdr["Authorization"] = "Bearer " + GH_READ_TOKEN
     try:
-        code, raw = http_abs("GET", f"https://api.github.com/repos/{repo}/contents/status.json?ref=main",
+        code, raw = http_abs("GET", f"{GH_API}/repos/{repo}/contents/status.json?ref=main",
                              headers=hdr, timeout=20)
         s = json.loads(raw) if code == 200 else {}
         if s.get("host") != "aws":
@@ -602,46 +709,74 @@ MAX_ATTEMPTS = int(os.environ.get("MAX_ATTEMPTS", "8"))
 def main():
     if not QUERY or "quizSign" not in P:
         sys.exit("GA6_QUERY secret is missing")
-    end, attempts, last = time.time() + POLL, 0, None
+    end, attempts, last, url = time.time() + POLL, 0, None, None
     log(f"[{HOST}] polling /night-chart-status every {CHECK_INTERVAL}s for {POLL}s"
         + (" (standby while AWS is live)" if STANDBY else ""))
     if not STANDBY:
         write_status(False, 0, "started")
+        notify("started", f"Watcher started on {HOST}: checking every {CHECK_INTERVAL}s", "info")
     n = 0
     fails = 0
     standing_by = None
+    paused = None
     while time.time() < end:
+        # ---- GitHub Actions backup stays idle while the AWS watcher is publishing
         if STANDBY and attempts == 0:
             alive = primary_alive()
             if alive != standing_by:
+                if standing_by is not None or not alive:
+                    print(time.strftime("%H:%M:%S"),
+                          "standby: AWS watcher is live" if alive else "AWS watcher quiet -> polling here", flush=True)
+                if not alive:
+                    write_status(False, 0, "backup polling")
+                    notify("takeover", "AWS watcher went quiet — GitHub Actions backup is now checking every 30s", "warn")
+                elif standing_by is False:
+                    log("AWS watcher is back; backup returns to standby")
+                    git_commit(["logs.txt"], "Backup returns to standby")
                 standing_by = alive
-                print(time.strftime("%H:%M:%S"),
-                      "standby: AWS watcher is live" if alive else "AWS watcher quiet -> polling here", flush=True)
             if alive:
-                time.sleep(60); continue
+                time.sleep(min(60, CHECK_INTERVAL * 2)); continue
+        # ---- kill switch (website) — checked before anything touches the exam server
+        if read_control().get("paused"):
+            if paused is not True:
+                paused = True
+                write_status(False, 0, "paused (kill switch)")
+                notify("paused", f"Kill switch ON: watcher on {HOST} paused — no checks, no submissions", "warn")
+            n += 1
+            if n % 15 == 0:
+                write_status(False, 0, "paused (kill switch)")
+                git_commit(["logs.txt", "status.json"], "Heartbeat (paused)")
+            time.sleep(CHECK_INTERVAL); continue
+        if paused:
+            paused = False
+            notify("resumed", f"Kill switch OFF: watcher on {HOST} resumed 30-second checks", "info")
         n += 1
         try:
             s = status()
+            if fails >= 3:
+                notify("status_ok", "GA6 status checks are working again", "info")
             fails = 0
         except Exception as e:  # noqa
             fails += 1
             msg = str(e)[:160]
             log("status error:", type(e).__name__, msg)
             write_status(False, 0, "status error")
-            if n % 15 == 0:
+            if fails == 3:
+                notify("status_error", f"3 status checks in a row failed ({type(e).__name__}: {msg})", "error", every=1800)
+            elif n % 15 == 0:
                 git_commit(["logs.txt", "status.json"], "Update activity log")
-            # Loud failure for a dead credential: GitHub emails the repo owner on a
-            # failed run, so this is an alarm, not a silent retry loop.
+            # Dead credential: stop loudly (the website shows it; GitHub emails on a failed run)
             if fails >= 3 and re.search(r"HTTP (401|403)", msg):
                 log("AUTH FAILURE: GA6 rejected the quizSign — refresh the GA6_QUERY secret")
                 write_status(False, 0, "auth error")
-                git_commit(["logs.txt", "status.json"], "Record auth failure")
+                notify("auth_error", f"GA6 rejected the chart link on {HOST} (HTTP 401/403). Sign in on the exam page "
+                       "and give the watcher a fresh 'Open your chart' link.", "error")
                 sys.exit(1)
             time.sleep(CHECK_INTERVAL); continue
         if s.get("score", 0) >= 1:
             log("full mark already recorded - nothing to do")
             write_status(False, s.get("score", 0), "done")
-            git_commit(["logs.txt", "status.json"], "Update activity log")
+            notify("done", "Full mark recorded (score 1). Watcher stopped.", "success")
             return
         if not s.get("active"):
             log("no chart open")
@@ -651,6 +786,8 @@ def main():
             time.sleep(CHECK_INTERVAL); continue
         write_status(True, s.get("score", 0), "chart open")
         log(f"chart is OPEN (best so far {s.get('score')}, attempt {attempts + 1}/{MAX_ATTEMPTS})")
+        if attempts == 0:
+            notify("chart_open", f"Chart is OPEN — {HOST} watcher is extracting and submitting now", "success")
         if attempts < MAX_ATTEMPTS:
             attempts += 1
             try:
@@ -659,17 +796,32 @@ def main():
                     url = publish(result); last = result
                 if DRY:
                     print(json.dumps(result)); return
+                if read_control().get("paused"):
+                    log("kill switch ON - not submitting"); continue
                 res = submit(url)
                 if res:
                     log(f"graded: {res.get('correct')}/{res.get('total')} exact, best mark {res.get('score')}")
+                    lvl = "success" if res.get("score", 0) >= 1 else "warn"
+                    notify("graded", f"Submitted {len(result['values'])} dates: {res.get('correct')}/{res.get('total')} "
+                           f"exact, best mark {res.get('score')}", lvl)
                     if res.get("score", 0) >= 1:
+                        write_status(False, res.get("score", 0), "done")
+                        notify("done", "Full mark recorded (score 1). Watcher stopped.", "success")
                         return
+                else:
+                    notify("submit_error", f"Submission to the grader failed (attempt {attempts}/{MAX_ATTEMPTS})", "error")
             except Exception as e:  # noqa
                 log("attempt failed:", type(e).__name__, str(e)[:200])
+                notify("attempt_failed", f"Attempt {attempts}/{MAX_ATTEMPTS} failed: {type(e).__name__}: {str(e)[:120]}",
+                       "error")
         else:
             log("attempt cap reached; still watching status")
+            notify("attempt_cap", f"All {MAX_ATTEMPTS} attempts used while the chart was open; still watching", "error",
+                   every=3600)
         time.sleep(CHECK_INTERVAL)
     log("poll window ended")
+    if not STANDBY:
+        notify("stopped", f"Watcher on {HOST} reached the end of its window and stopped", "warn")
 
 
 if __name__ == "__main__":
