@@ -382,6 +382,8 @@ def parse_llm_answer(txt, who):
         log(f"{who} fallback: no usable values")
         return None
     asg = obj.get("assignment") if isinstance(obj.get("assignment"), str) else None
+    if asg and not re.fullmatch(r"[A-Za-z0-9_-]{3,40}", asg):
+        asg = None  # only plain ids reach the public report
     log(f"{who} fallback: {len(vals)} dates")
     return {"assignment": asg, "values": vals}
 
@@ -401,7 +403,9 @@ def claude_extract(dump, shots, partial, assignment_hint):
                         "directory: open it with the Read tool and read labels, tooltips and tables from it.")
             r = subprocess.run(
                 [CLAUDE_BIN, "-p", llm_prompt(dump, partial, assignment_hint, note),
-                 "--model", CLAUDE_MODEL, "--allowedTools", "Read", "--output-format", "text"],
+                 "--model", CLAUDE_MODEL, "--allowedTools", "Read(./chart.png)",
+                 "--disallowedTools", "Bash", "Write", "Edit", "WebFetch", "WebSearch", "Task",
+                 "--output-format", "text"],
                 cwd=d, capture_output=True, text=True, timeout=240,
                 env={**os.environ, "CLAUDE_CODE_OAUTH_TOKEN": CLAUDE_TOKEN})
         if r.returncode != 0:
