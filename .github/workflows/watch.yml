@@ -11,6 +11,7 @@ on:
         default: ""
 permissions:
   contents: write
+  actions: write   # lets each run queue the next one (GitHub cron proved unreliable on this repo)
 concurrency:
   group: ga6-watch
   cancel-in-progress: false
@@ -19,6 +20,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 360          # GitHub's hard cap; 5h50m of polling leaves a 10 min margin
     steps:
+      # Queue the successor now: it waits in the concurrency group and starts the moment this
+      # run ends, so the chain never depends on GitHub's best-effort cron. Stops after GA6 closes.
+      - name: Queue the next watcher run
+        if: ${{ github.event.inputs.poll_seconds == '' || github.event.inputs.poll_seconds == null }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ "$(date -u +%s)" -lt "$(date -u -d '2026-12-20T18:30:00Z' +%s)" ]; then
+            gh workflow run watch.yml --repo "${{ github.repository }}" || echo "could not queue successor"
+          fi
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
@@ -37,4 +48,6 @@ jobs:
           POLL_SECONDS: ${{ github.event.inputs.poll_seconds || '21000' }}
           CHECK_SECONDS: "30"
           SKIP_INSTALL: "1"        # already installed in the previous step
+          STANDBY: "1"             # backup only: idle while the AWS watcher publishes status
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python dump_chart.py

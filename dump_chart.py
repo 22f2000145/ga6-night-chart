@@ -12,7 +12,10 @@ Secrets (environment, never committed):
   GA6_QUERY   query string from the "Open your chart" link, i.e. everything after
               "/questionData?"  ->  email=...&quizSign=...&questionId=q-night-chart-server
 Other env: GITHUB_REPOSITORY, POLL_SECONDS (default 540), DRY_RUN=1 (no git/submit),
-           GA6_BASE (default https://exam.sanand.workers.dev).
+           GA6_BASE (default https://exam.sanand.workers.dev),
+           CLAUDE_CODE_OAUTH_TOKEN + CLAUDE_BIN (LLM fallback via the Claude Code CLI),
+           GEMINI_API_KEY (second LLM fallback),
+           STANDBY=1 + GH_TOKEN (GitHub Actions backup: stay idle while the AWS watcher is live).
 """
 import base64, json, os, re, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 
@@ -26,8 +29,14 @@ OUT = os.environ.get("OUT_DIR", HERE)
 P = {k: v[0] for k, v in urllib.parse.parse_qs(QUERY).items()}
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
 GEMINI_MODEL = (os.environ.get("GEMINI_MODEL") or "gemini-flash-latest").strip()
+CLAUDE_TOKEN = os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", "").strip()
+CLAUDE_BIN = os.environ.get("CLAUDE_BIN", "claude")
+CLAUDE_MODEL = os.environ.get("CLAUDE_MODEL", "sonnet")
+HOST = "actions" if os.environ.get("GITHUB_ACTIONS") else os.environ.get("WATCH_HOST", "aws")
+STANDBY = os.environ.get("STANDBY") == "1"
+STANDBY_STALE = int(os.environ.get("STANDBY_STALE", "900"))  # AWS commits every ~7.5 min
 # Mask secrets in the GitHub Actions run log only — never written to logs.txt
-for secret in (P.get("quizSign"), P.get("email"), GEMINI_KEY):
+for secret in (P.get("quizSign"), P.get("email"), GEMINI_KEY, CLAUDE_TOKEN):
     if secret and os.environ.get("GITHUB_ACTIONS"):
         print(f"::add-mask::{secret}")
 
@@ -35,7 +44,7 @@ LOGFILE = os.path.join(HERE, "logs.txt")
 STATUSFILE = os.path.join(HERE, "status.json")
 LOG_MAX_LINES = 60000
 _log_writes = 0
-_SECRETS = [s for s in (P.get("quizSign"), P.get("email"), GEMINI_KEY) if s]
+_SECRETS = [s for s in (P.get("quizSign"), P.get("email"), GEMINI_KEY, CLAUDE_TOKEN) if s]
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 
 
@@ -75,7 +84,8 @@ def write_status(active=False, score=0, note=""):
     try:
         with open(STATUSFILE, "w") as f:
             json.dump({"updated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                       "active": bool(active), "score": score, "note": note}, f, indent=1)
+                       "active": bool(active), "score": score, "note": note,
+                       "host": HOST}, f, indent=1)
     except Exception:
         pass
 
@@ -93,7 +103,9 @@ def git_commit(paths, msg):
     for _ in range(5):
         if subprocess.run(["git", "push"], capture_output=True).returncode == 0:
             return
-        r = subprocess.run(["git", "pull", "--rebase", "--autostash"], capture_output=True)
+        # Two watchers (AWS + Actions backup) can both append to logs.txt/status.json:
+        # on a conflict keep our own version instead of getting stuck behind it.
+        r = subprocess.run(["git", "pull", "--rebase", "--autostash", "-X", "theirs"], capture_output=True)
         if r.returncode != 0:
             subprocess.run(["git", "rebase", "--abort"], capture_output=True)
             log("rebase conflict; will retry on next commit")
@@ -337,6 +349,70 @@ def parse_json_safe(s):
         return None
 
 
+def llm_prompt(dump, partial, assignment_hint, image_note):
+    page = dump.get("page", {})
+    return (
+        "You extract data from a web page that shows a chart of revenue per date, "
+        "with no CSV download. Date codes look like D01, D02, ... (D followed by digits).\n"
+        "Return ONLY minified JSON exactly in this shape:\n"
+        '{"assignment":"<assignment id if visible, else null>","values":{"D01":123,"D02":456}}\n'
+        "Rules: values are whole-dollar amounts exactly as displayed (strip $ and commas); "
+        "include EVERY date code you can determine, in any order; do not invent dates or numbers; "
+        "no prose, no markdown fences.\n"
+        f"{image_note}\n"
+        f"Assignment hint: {assignment_hint!r}\n"
+        f"Partial extraction so far: {json.dumps(partial)[:1500]}\n"
+        f"Page text: {page.get('text', '')[:6000]}\n"
+        f"Tooltips: {' | '.join(dump.get('tooltips', []))[:3000]}\n"
+        f"Chart data: {json.dumps(page.get('libs', {}))[:12000]}"
+    )
+
+
+def parse_llm_answer(txt, who):
+    obj = parse_json_safe(txt)
+    if obj is None:
+        m = re.search(r"\{.*\}", txt, re.S)
+        obj = parse_json_safe(m.group(0)) if m else None
+    if not isinstance(obj, dict):
+        log(f"{who} fallback: no JSON in reply")
+        return None
+    vals = {k: num(v) for k, v in (obj.get("values") or {}).items()
+            if CODE.match(str(k)) and num(v) is not None}
+    if not vals:
+        log(f"{who} fallback: no usable values")
+        return None
+    asg = obj.get("assignment") if isinstance(obj.get("assignment"), str) else None
+    log(f"{who} fallback: {len(vals)} dates")
+    return {"assignment": asg, "values": vals}
+
+
+def claude_extract(dump, shots, partial, assignment_hint):
+    """LLM fallback through the Claude Code CLI (subscription token). Never raises."""
+    if not CLAUDE_TOKEN:
+        return None
+    import tempfile
+    try:
+        with tempfile.TemporaryDirectory(prefix="ga6-claude-") as d:
+            note = "No screenshot available."
+            if shots:
+                with open(os.path.join(d, "chart.png"), "wb") as f:
+                    f.write(shots[0])
+                note = ("A screenshot of the rendered page is saved as chart.png in the current "
+                        "directory: open it with the Read tool and read labels, tooltips and tables from it.")
+            r = subprocess.run(
+                [CLAUDE_BIN, "-p", llm_prompt(dump, partial, assignment_hint, note),
+                 "--model", CLAUDE_MODEL, "--allowedTools", "Read", "--output-format", "text"],
+                cwd=d, capture_output=True, text=True, timeout=240,
+                env={**os.environ, "CLAUDE_CODE_OAUTH_TOKEN": CLAUDE_TOKEN})
+        if r.returncode != 0:
+            log("claude fallback exit", r.returncode, (r.stderr or r.stdout)[-160:])
+            return None
+        return parse_llm_answer(r.stdout, "claude")
+    except Exception as e:  # noqa
+        log("claude fallback error:", type(e).__name__, str(e)[:120])
+        return None
+
+
 def gemini_extract(dump, shots, partial, assignment_hint):
     """Optional fallback: ask Gemini to read the chart from the DOM dump + screenshot.
 
@@ -440,8 +516,8 @@ def extract():
     need_llm = len(values) < 3 or not assignment or (expected and len(values) < len(expected))
     if need_llm:
         log(f"extraction incomplete (assignment={assignment!r}, "
-            f"{len(values)}/{len(expected) if expected else '?'} dates); trying Gemini fallback")
-        llm = gemini_extract(dump, shots, values, assignment)
+            f"{len(values)}/{len(expected) if expected else '?'} dates); trying LLM fallback")
+        llm = claude_extract(dump, shots, values, assignment) or gemini_extract(dump, shots, values, assignment)
         if llm:
             merged = dict(llm.get("values", {}))
             merged.update(values)  # direct parsing wins on conflicts
@@ -468,11 +544,12 @@ def publish(result):
         src = f.read()
     with open(os.path.join(OUT, "extract.txt"), "w") as f:
         f.write("Reproducible extraction agent for GA6 'The chart without a CSV'.\n"
-                "Run by .github/workflows/watch.yml every 5 minutes (each run polls every 30 s).\n"
+                "Runs as a systemd service on an AWS server (polls every 30 s); .github/workflows/watch.yml\n"
+                "is a GitHub Actions backup that takes over if the server goes quiet.\n"
                 "Steps: poll /night-chart-status -> when active open /questionData in headless Chromium ->\n"
                 "dump chart-library data, SVG/DOM data, hover tooltips and JSON responses -> read exact values\n"
                 "-> write report.json -> commit -> POST permalink to the grader.\n"
-                "Secret GA6_QUERY is supplied as a GitHub Actions secret and is not in the repo.\n\n"
+                "Secret GA6_QUERY is supplied from the environment and is not in the repo.\n\n"
                 "----- dump_chart.py -----\n" + src)
     if DRY:
         log("DRY_RUN: skipping git")
@@ -495,6 +572,25 @@ def submit(url):
     return None
 
 
+def primary_alive():
+    """True while the AWS watcher has published status.json within STANDBY_STALE seconds."""
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    hdr = {"Accept": "application/vnd.github.raw+json"}
+    if os.environ.get("GH_TOKEN"):
+        hdr["Authorization"] = "Bearer " + os.environ["GH_TOKEN"]
+    try:
+        code, raw = http_abs("GET", f"https://api.github.com/repos/{repo}/contents/status.json?ref=main",
+                             headers=hdr, timeout=20)
+        s = json.loads(raw) if code == 200 else {}
+        if s.get("host") != "aws":
+            return False
+        import calendar
+        age = time.time() - calendar.timegm(time.strptime(s["updated"], "%Y-%m-%dT%H:%M:%SZ"))
+        return age < STANDBY_STALE
+    except Exception:
+        return False  # can't tell -> poll ourselves (duplicates are harmless, gaps are not)
+
+
 CHECK_INTERVAL = int(os.environ.get("CHECK_SECONDS", "30"))
 MAX_ATTEMPTS = int(os.environ.get("MAX_ATTEMPTS", "8"))
 
@@ -503,11 +599,22 @@ def main():
     if not QUERY or "quizSign" not in P:
         sys.exit("GA6_QUERY secret is missing")
     end, attempts, last = time.time() + POLL, 0, None
-    log(f"polling /night-chart-status every {CHECK_INTERVAL}s for {POLL}s")
-    write_status(False, 0, "started")
+    log(f"[{HOST}] polling /night-chart-status every {CHECK_INTERVAL}s for {POLL}s"
+        + (" (standby while AWS is live)" if STANDBY else ""))
+    if not STANDBY:
+        write_status(False, 0, "started")
     n = 0
     fails = 0
+    standing_by = None
     while time.time() < end:
+        if STANDBY and attempts == 0:
+            alive = primary_alive()
+            if alive != standing_by:
+                standing_by = alive
+                print(time.strftime("%H:%M:%S"),
+                      "standby: AWS watcher is live" if alive else "AWS watcher quiet -> polling here", flush=True)
+            if alive:
+                time.sleep(60); continue
         n += 1
         try:
             s = status()
