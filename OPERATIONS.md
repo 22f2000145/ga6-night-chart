@@ -247,3 +247,19 @@ The watchdog already goes idle automatically at the close date; disabling is for
   first, so the image path is a last resort.
 - **Token lifetime:** the quizSign has worked all day despite its nominal Google `exp`; if it ever
   stops, status returns errors and the dashboard shows it immediately.
+
+## 2026-12-13: AWS primary, kill switch, notifications, tests
+
+- **Primary watcher:** AWS server, systemd unit `ga6-watch` (`~/ga6-night-chart`, secrets in `~/ga6-night-chart.env`, mode 600).
+  `status.json` has `"host": "aws"`. GitHub Actions is a standby backup: each run queues its successor, and it only
+  polls when the AWS status is more than 15 min old (`STANDBY=1`).
+- **Kill switch:** `control.json` (`{"paused": true|false}`). Both watchers read it before every 30 s check. While it's
+  paused: no exam requests, no submissions, and a heartbeat every ~7.5 min. Flip it from the website (fine-grained token
+  with Contents: Read and write on this repo) or by editing `control.json` on GitHub.
+- **Notifications:** `events.json` (last 60 events), pushed immediately. The dashboard shows the feed and pops a browser
+  notification with a beep for each new event while the page is open.
+- **LLM fallback:** Claude Code CLI (subscription token) first, then Gemini. Claude gets a throwaway HOME and a minimal
+  env, can only `Read(./chart.png)`, and its answer is sanitised (D-codes, 0 <= value < 1e9, plain assignment ids).
+- **Leak guards:** log redaction by value and by token shape; every commit's added lines are scanned and a
+  secret-bearing change is discarded; `publish()` refuses a report that looks like it carries a secret.
+- **Tests:** `python tests/test_watcher.py [--live]` (fake GA6 + GitHub server, decoy secrets only; 39 checks).
