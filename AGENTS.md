@@ -59,10 +59,26 @@ check `gh auth status` again.
 
 ## 3. Get and test the GA6 link
 
-Ask the user: *"Open GA6 → 'The chart without a CSV' → right-click **Open your chart** →
-**Copy link address**, and paste it here."* Save only the part after `?` to
-`~/.ga6-secrets/ga6_query` (add `&questionId=q-night-chart-server` if it is missing), without
-printing it. Then test it:
+Ask the user to run this in the browser console on the GA6 exam page (signed in; **F12 →
+Console**; Chrome may first ask them to type `allow pasting`) and to paste the printed line here:
+
+```js
+(() => {
+  const a = [...document.querySelectorAll('a[href]')]
+    .find(a => /questionData/.test(a.href) && /quizSign=/.test(a.href) && /q-night-chart-server/.test(a.href));
+  if (!a) return console.warn('Chart link not found: open the GA6 page, sign in, wait for the questions to load, run again.');
+  const q = a.href.split('?')[1];
+  copy(q);                      // DevTools helper: puts it on your clipboard
+  console.log(q);
+})();
+```
+
+The line is `email=...&quizSign=...&questionId=q-night-chart-server`. If the user pastes a full
+URL instead, keep only the part after `?`. Add `&questionId=q-night-chart-server` if it is missing.
+Save it to `~/.ga6-secrets/ga6_query` without printing it. If the snippet says "not found", the
+page has not loaded or the user is not signed in: ask them to reload, sign in and run it again.
+Fallback while a chart is open: right-click **Open your chart** → Copy link address.
+Then test it:
 
 ```bash
 mkdir -p ~/.ga6-secrets && chmod 700 ~/.ga6-secrets      # ga6_query written there, chmod 600
@@ -207,7 +223,7 @@ Then act on what it shows:
 | score ≥ 1 | solved; tell the user. The watcher stops itself |
 | status stale, host aws | ssh: `systemctl status ga6-watch`, `tail -50 ~/ga6-night-chart.out`; `sudo systemctl restart ga6-watch` |
 | status stale, Actions only | `gh workflow run watch.yml --repo "$REPO"` |
-| `HTTP 401/403` / `auth_error` | link expired → ask for a fresh link (section 3), then `gh secret set GA6_QUERY --repo "$REPO" < ~/.ga6-secrets/ga6_query` and, on AWS, `setenv GA6_QUERY ...` (5.2) + `sudo systemctl restart ga6-watch` |
+| `HTTP 401/403` / `auth_error` | link expired → ask the user to sign in to GA6 again and rerun the console snippet (section 3), then `gh secret set GA6_QUERY --repo "$REPO" < ~/.ga6-secrets/ga6_query` and, on AWS, `setenv GA6_QUERY ...` (5.2) + `sudo systemctl restart ga6-watch` |
 | `push failed` on the server | `GH_PUSH_TOKEN` expired → ask for a new fine-grained token, `setenv GH_PUSH_TOKEN ...`, restart |
 | no runs and no AWS | `gh workflow enable watch.yml --repo "$REPO"`; then dispatch |
 | paused (`control.json`) | ask the user before un-pausing |

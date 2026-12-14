@@ -81,12 +81,33 @@ git --version && python3 --version && curl --version | head -1 && gh --version |
 
 ## 3. Get your GA6 link (GA6_QUERY)
 
-1. Open the GA6 exam page while signed in, and go to **"The chart without a CSV"**.
-2. Right-click **Open your chart** → **Copy link address**. It looks like
-   `https://exam.sanand.workers.dev/questionData?email=...&quizSign=...&questionId=q-night-chart-server`
-3. `GA6_QUERY` is **everything after the `?`**. Keep it secret: it signs you in as yourself.
+The easiest way is a one-line script in the browser console on the exam page:
 
-Test it without it showing on screen or in your shell history. Paste the link when asked:
+1. Open the GA6 exam page and **sign in**, then wait until the questions have loaded.
+2. Press **F12** (Mac: **Cmd+Option+J**) and open the **Console** tab.
+3. Paste this snippet and press Enter. Chrome may first ask you to type `allow pasting`:
+
+```js
+(() => {
+  const a = [...document.querySelectorAll('a[href]')]
+    .find(a => /questionData/.test(a.href) && /quizSign=/.test(a.href) && /q-night-chart-server/.test(a.href));
+  if (!a) return console.warn('Chart link not found: open the GA6 page, sign in, wait for the questions to load, run again.');
+  const q = a.href.split('?')[1];
+  copy(q);                      // DevTools helper: puts it on your clipboard
+  console.log(q);
+})();
+```
+
+4. It prints one line, `email=...&quizSign=...&questionId=q-night-chart-server`, and copies it to
+   your clipboard. **That line is `GA6_QUERY`.** It works even while no chart is open, because the
+   page always contains the hidden "Open your chart" link.
+
+Fallback: when a chart is open, right-click **Open your chart** → **Copy link address** and take
+everything after the `?`.
+
+Keep it secret: it signs you in as yourself.
+
+Test it without it showing on screen or in your shell history. Paste the line (or the full link) when asked:
 
 ```bash
 read -rsp "Paste the chart link: " URL; echo; Q="${URL#*\?}"

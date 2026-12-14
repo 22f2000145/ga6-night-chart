@@ -10,11 +10,28 @@ What it will ask for, in this order (have these ready):
 | # | It asks for | Where you get it | Needed? |
 |---|---|---|---|
 | 1 | GitHub login: run `gh auth login` yourself, **or** paste a classic token with scopes `repo`, `workflow` | https://github.com/settings/tokens | yes |
-| 2 | Your GA6 chart link (`https://exam.sanand.workers.dev/questionData?email=...&quizSign=...`) | GA6 page → "The chart without a CSV" → right-click **Open your chart** → Copy link address | yes |
+| 2 | Your GA6 token line (`email=...&quizSign=...&questionId=...`) | the console snippet below, run on the signed-in GA6 page | yes |
 | 3 | Gemini API key | https://aistudio.google.com/apikey | optional |
 | 4 | Server public IP + the `.pem` key (a file path, or paste its contents) | AWS EC2 → Launch instance (Ubuntu, t3.micro, SSH from My IP) | only for AWS |
 | 5 | Fine-grained GitHub token, **Contents: Read and write** on the new repo only | GitHub → Settings → Developer settings → Fine-grained tokens | only for AWS |
 | 6 | Claude token (`claude setup-token` output) | run `claude setup-token` on your laptop | optional, AWS |
+
+**Getting your GA6 token (item 2):** open the GA6 exam page and sign in, press **F12** → **Console**
+(Chrome may ask you to type `allow pasting` first), paste this and press Enter:
+
+```js
+(() => {
+  const a = [...document.querySelectorAll('a[href]')]
+    .find(a => /questionData/.test(a.href) && /quizSign=/.test(a.href) && /q-night-chart-server/.test(a.href));
+  if (!a) return console.warn('Chart link not found: open the GA6 page, sign in, wait for the questions to load, run again.');
+  const q = a.href.split('?')[1];
+  copy(q);                      // DevTools helper: puts it on your clipboard
+  console.log(q);
+})();
+```
+
+Paste the printed line when the agent asks. It is your login for this question: share it only
+with your agent.
 
 ---
 
@@ -47,8 +64,11 @@ CREDENTIALS: I will paste them in this chat when you ask
   the file. Never repeat its value back to me.
     mkdir -p ~/.ga6-secrets && chmod 700 ~/.ga6-secrets
     file per secret, chmod 600: gh_token, ga6_query, gemini_key, push_token, claude_token, server.pem (chmod 400)
-  For my chart link, store only the part after "?" (email=...&quizSign=...&questionId=...),
-  and add "&questionId=q-night-chart-server" if it is missing.
+- For my GA6 token, ask me to run the console snippet from AGENTS.md section 3 on the signed-in
+  GA6 page, and give me that snippet in your message. I will paste the printed line
+  (email=...&quizSign=...&questionId=...). If I paste a full URL, keep only the part after "?".
+  Add "&questionId=q-night-chart-server" if it is missing. If it later returns HTTP 401/403, ask
+  me to sign in to GA6 again and rerun the snippet.
 - Pass secrets only through stdin or files, for example:
     gh auth login --with-token < ~/.ga6-secrets/gh_token
     gh secret set GA6_QUERY --repo "$REPO" < ~/.ga6-secrets/ga6_query
@@ -82,5 +102,5 @@ FINISH (AGENTS.md 5.3)
 Read https://raw.githubusercontent.com/22f2000145/ga6-night-chart/main/AGENTS.md section 6 and
 check my watcher repo <owner/name>: run check.sh, look in the logs for any chart opening,
 submission, score or error, and fix anything that is not HEALTHY. Ask me for a credential only if
-a fix needs one (e.g. an expired chart link) and never print it back.
+a fix needs one (e.g. an expired GA6 token: give me the console snippet from AGENTS.md section 3) and never print it back.
 ```
