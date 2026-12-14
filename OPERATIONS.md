@@ -250,6 +250,8 @@ The watchdog already goes idle automatically at the close date; disabling is for
 
 ## 2026-12-13: AWS primary, kill switch, notifications, tests
 
+Setup from scratch: [README.md](README.md) (people), [AGENTS.md](AGENTS.md) (agents), [deploy/aws/README.md](deploy/aws/README.md) (server).
+
 - **Primary watcher:** AWS server, systemd unit `ga6-watch` (`~/ga6-night-chart`, secrets in `~/ga6-night-chart.env`, mode 600).
   `status.json` has `"host": "aws"`. GitHub Actions is a standby backup: each run queues its successor, and it only
   polls when the AWS status is more than 15 min old (`STANDBY=1`).

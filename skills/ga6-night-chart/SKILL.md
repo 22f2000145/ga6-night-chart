@@ -14,6 +14,8 @@ Server checks: `systemctl status ga6-watch`, `tail ~/ga6-night-chart.out`.
 Kill switch = `control.json` `{"paused": true}` (website button or edit on GitHub); notifications = `events.json` feed on the
 dashboard (NO Telegram: user refused). Tests: `python tests/test_watcher.py --live` on the server (copy to a temp dir).
 
+New setup or step-by-step ops: follow `AGENTS.md` (gated runbook) in the repo; server install = `deploy/aws/README.md`.
+
 An unattended agent that polls the GA6 chart status **every 30 seconds** on GitHub Actions,
 extracts the revenue values with headless Chromium when the chart opens, publishes
 `report.json` in a public repo, and submits the commit permalink to the grader.
