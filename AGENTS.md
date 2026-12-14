@@ -4,18 +4,23 @@ You are setting up or operating the GA6 "chart without a CSV" watcher for a stud
 these steps **in order**. Each step has a **Verify** line: do not continue until it passes. If a
 step fails twice, stop and report the exact command and its output to the user.
 
-Read [README.md](README.md) once for context. This file is its gated form.
+Read [README.md](README.md) once for context. This file is its gated form. A ready-to-paste
+prompt that starts an agent on this runbook is in [PROMPT.md](PROMPT.md).
 
 ---
 
 ## 0. Rules (never break these)
 
-1. **Secrets never appear in output, files, commits, chat or command arguments.** These include
-   `GA6_QUERY`, the student's email, `quizSign`, GitHub tokens, the Claude token and the Gemini key.
-   Feed secrets through stdin or prompts (`printf '%s' "$Q" | gh secret set ...`,
-   `read -rs`). Check secrets by *name* only (`gh secret list`).
-2. **Ask the user for secrets. Never guess or invent them.** The user pastes the chart link
-   themselves, ideally into a hidden prompt they run (`! read -rsp ...` or `ga6-set-link.sh`).
+1. **Credentials come from the user, on request.** Ask for each one only at the step that
+   needs it, one per message: say what it is, where to get it, and which permissions it needs.
+   The user pastes it in the chat. Never guess or invent one, and never ask in advance.
+2. **Store each credential right away, and never show it again.** Write it to its own file in
+   `~/.ga6-secrets/` (dir 700, files 600, `.pem` 400). Never echo it back, and never put it in a
+   command argument, commit, log, repo file or the dashboard. Pass it through stdin or files
+   (`gh secret set X < file`, `gh auth login --with-token < file`). Check secrets by *name*
+   only (`gh secret list`). The student's email and `quizSign` count as secrets.
+   Credential files: `gh_token`, `ga6_query`, `gemini_key`, `push_token`, `claude_token`,
+   `server.pem`.
 3. **Keep `CHECK_SECONDS=30`.** Don't change the poll cadence.
 4. **Never force-push `main`** and never rewrite history. The watcher commits every ~7.5 min. If
    a push is rejected, use `git pull --rebase` and push again.
@@ -47,21 +52,26 @@ git --version && python3 --version && curl --version | head -1 && gh --version |
 ```
 
 **Verify:** every command succeeds and `gh auth status` says "Logged in". If `gh` is not logged
-in, ask the user to run `! gh auth login`.
+in, ask the user either to run `gh auth login` themselves, or to paste a classic token with
+scopes `repo` + `workflow` (https://github.com/settings/tokens). Save the token to
+`~/.ga6-secrets/gh_token`, then run `gh auth login --with-token < ~/.ga6-secrets/gh_token` and
+check `gh auth status` again.
 
 ## 3. Get and test the GA6 link
 
-Ask the user to open GA6 → "The chart without a CSV" → right-click **Open your chart** →
-**Copy link address**. Then have them run this so the link never reaches the chat:
+Ask the user: *"Open GA6 → 'The chart without a CSV' → right-click **Open your chart** →
+**Copy link address**, and paste it here."* Save only the part after `?` to
+`~/.ga6-secrets/ga6_query` (add `&questionId=q-night-chart-server` if it is missing), without
+printing it. Then test it:
 
 ```bash
-read -rsp "Paste the chart link: " URL; echo; Q="${URL#*\?}"; printf '%s' "$Q" > ~/.ga6_query; chmod 600 ~/.ga6_query
-curl -s -o /dev/null -w "HTTP %{http_code}\n" -A ga6-night-chart-watcher "https://exam.sanand.workers.dev/night-chart-status?$Q"
+mkdir -p ~/.ga6-secrets && chmod 700 ~/.ga6-secrets      # ga6_query written there, chmod 600
+curl -s -o /dev/null -w "HTTP %{http_code}\n" -A ga6-night-chart-watcher \
+  "https://exam.sanand.workers.dev/night-chart-status?$(cat ~/.ga6-secrets/ga6_query)"
 ```
 
-**Verify:** `HTTP 200`. On `401`/`403`, the user must sign in to the exam site again and copy a
-fresh link. In later steps, read the value only from `~/.ga6_query` (`Q="$(cat ~/.ga6_query)"`)
-and never print it. Delete `~/.ga6_query` at the end of section 5.
+**Verify:** `HTTP 200`. On `401`/`403`, tell the user the link expired: they must sign in to the
+exam site again and paste a fresh link. Never print the value.
 
 ## 4. Create the repo (Actions watcher + dashboard)
 
@@ -95,12 +105,13 @@ git add -A && git commit -qm "GA6 night-chart watcher" && gh repo create "$REPO"
 **Verify:** `gh repo view "$REPO" --json visibility -q .visibility` prints `PUBLIC`.
 
 ```bash
-Q="$(cat ~/.ga6_query)"; printf '%s' "$Q" | gh secret set GA6_QUERY --repo "$REPO"; unset Q
+gh secret set GA6_QUERY --repo "$REPO" < ~/.ga6-secrets/ga6_query
 gh secret list --repo "$REPO"
 ```
 
-**Verify:** `GA6_QUERY` is listed. Optional: if the user gives a Gemini key, they run
-`! gh secret set GEMINI_API_KEY --repo <repo>` themselves.
+**Verify:** `GA6_QUERY` is listed. Then ask the user whether they want the optional free Gemini
+fallback. If yes, ask for the key (https://aistudio.google.com/apikey), save it to
+`~/.ga6-secrets/gemini_key`, and run `gh secret set GEMINI_API_KEY --repo "$REPO" < ~/.ga6-secrets/gemini_key`.
 
 ```bash
 gh api -X POST "repos/$REPO/pages" -f "source[branch]=main" -f "source[path]=/" >/dev/null 2>&1 || true
@@ -133,12 +144,13 @@ For **Actions only**, skip to section 5.3.
 
 ### 5.1 Server access
 
-Ask the user for the server's public IP and the absolute path of the downloaded `.pem` key.
-They create the EC2 instance themselves (Ubuntu, t3.micro, SSH from their IP; see
-[deploy/aws/README.md](deploy/aws/README.md), Step 1).
+Ask the user to create the EC2 instance (Ubuntu, t3.micro, SSH from their IP; see
+[deploy/aws/README.md](deploy/aws/README.md), Step 1). Then ask for the public IP, and for the
+`.pem` key as a file path or its pasted contents. Copy or save the key to
+`~/.ga6-secrets/server.pem`.
 
 ```bash
-HOST=ubuntu@<ip>; KEY=<abs path to .pem>; chmod 400 "$KEY"
+HOST=ubuntu@<ip>; KEY=~/.ga6-secrets/server.pem; chmod 400 "$KEY"
 ssh -o StrictHostKeyChecking=accept-new -i "$KEY" "$HOST" 'lsb_release -ds; free -m | head -2'
 ```
 
@@ -149,13 +161,16 @@ ssh -o StrictHostKeyChecking=accept-new -i "$KEY" "$HOST" 'lsb_release -ds; free
 Run Steps 2, 4 and 6 of [deploy/aws/README.md](deploy/aws/README.md) over ssh, in order (skip
 the swap commands if `swapon --show` already lists swap). For the secrets:
 
-* The user creates the fine-grained token (Step 3: Contents read+write, this repo only) and
-  writes it into the env file themselves. For example, they run
-  `! ssh -i KEY HOST 'nano ~/ga6-night-chart.env'`. Or they paste it into a hidden `read -rs`
-  prompt that you pipe to the server. Never echo it.
-* Send `GA6_QUERY` over stdin:
+* Ask the user for a fine-grained token (Step 3: Contents read+write, this repo only), and save
+  it to `~/.ga6-secrets/push_token`. Optionally ask for the Claude token (`claude setup-token`)
+  and save it to `~/.ga6-secrets/claude_token`.
+* Write each value into the server's env file over stdin. Never put it in the ssh command line.
+  The helper below sets one key; use it for `GA6_QUERY`, `GH_PUSH_TOKEN` and, if given,
+  `CLAUDE_CODE_OAUTH_TOKEN` and `GEMINI_API_KEY`:
   ```bash
-  ssh -i "$KEY" "$HOST" 'umask 077; Q=$(cat); E=~/ga6-night-chart.env; grep -v "^GA6_QUERY=" $E > $E.new; printf "GA6_QUERY=%s\n" "$Q" >> $E.new; mv $E.new $E' < ~/.ga6_query
+  setenv(){ ssh -i "$KEY" "$HOST" "umask 077; V=\$(cat); E=~/ga6-night-chart.env; grep -v '^$1=' \$E > \$E.new; printf '%s=%s\n' '$1' \"\$V\" >> \$E.new; mv \$E.new \$E; chmod 600 \$E" < "$2"; }
+  setenv GA6_QUERY ~/.ga6-secrets/ga6_query
+  setenv GH_PUSH_TOKEN ~/.ga6-secrets/push_token
   ```
 * Set `GITHUB_REPOSITORY=$REPO` in the env file (not secret, so `sed -i` is fine).
 
@@ -170,8 +185,9 @@ the swap commands if `swapon --show` already lists swap). For the secrets:
 ### 5.3 Finish
 
 ```bash
-rm -f ~/.ga6_query
 bash check.sh        # in ~/$NAME
+rm -f ~/.ga6-secrets/ga6_query ~/.ga6-secrets/push_token ~/.ga6-secrets/claude_token ~/.ga6-secrets/gemini_key
+# keep server.pem (needed to reach the server) and gh_token only if the user wants; ask
 ```
 
 **Verify:** the verdict is **HEALTHY**. Report to the user: the dashboard URL, the repo URL,
@@ -191,8 +207,8 @@ Then act on what it shows:
 | score ≥ 1 | solved; tell the user. The watcher stops itself |
 | status stale, host aws | ssh: `systemctl status ga6-watch`, `tail -50 ~/ga6-night-chart.out`; `sudo systemctl restart ga6-watch` |
 | status stale, Actions only | `gh workflow run watch.yml --repo "$REPO"` |
-| `HTTP 401/403` / `auth_error` | link expired → section 3, then update the secret (`printf '%s' "$Q" \| gh secret set GA6_QUERY ...`) and/or have the user run `deploy/aws/ga6-set-link.sh` |
-| `push failed` on the server | the `GH_PUSH_TOKEN` expired → the user makes a new one and puts it in the env file; restart |
+| `HTTP 401/403` / `auth_error` | link expired → ask for a fresh link (section 3), then `gh secret set GA6_QUERY --repo "$REPO" < ~/.ga6-secrets/ga6_query` and, on AWS, `setenv GA6_QUERY ...` (5.2) + `sudo systemctl restart ga6-watch` |
+| `push failed` on the server | `GH_PUSH_TOKEN` expired → ask for a new fine-grained token, `setenv GH_PUSH_TOKEN ...`, restart |
 | no runs and no AWS | `gh workflow enable watch.yml --repo "$REPO"`; then dispatch |
 | paused (`control.json`) | ask the user before un-pausing |
 

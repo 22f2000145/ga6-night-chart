@@ -16,8 +16,10 @@ with no laptop needed. When the chart opens it:
 Live dashboard for this copy: **https://atul1226.in/ga6-night-chart/**
 (also `https://22f2000145.github.io/ga6-night-chart/`)
 
-> **AI agents:** follow **[AGENTS.md](AGENTS.md)**. It has the same setup as gated steps,
-> with a check after each one.
+> **Easiest way: let an AI agent do it.** Paste the prompt from **[PROMPT.md](PROMPT.md)** into
+> Claude Code, Codex or a similar agent. It follows **[AGENTS.md](AGENTS.md)** from start to end
+> and asks you for each credential (GitHub login, chart link, optional keys) at the step that
+> needs it.
 
 ---
 
@@ -269,5 +271,6 @@ gh secret delete GA6_QUERY --repo "$REPO"; gh secret delete GEMINI_API_KEY --rep
 | `tests/test_watcher.py` | 36 offline checks (+ `--live`) |
 | `deploy/aws/` | systemd unit, env template, link-update script, server guide |
 | `AGENTS.md` | step-by-step runbook for AI agents |
+| `PROMPT.md` | copy-paste prompt that starts an agent on AGENTS.md |
 | `OPERATIONS.md` | full operations manual |
 | `skills/ga6-night-chart/` | Claude Code skill (`cp -r skills/ga6-night-chart ~/.claude/skills/`) |
