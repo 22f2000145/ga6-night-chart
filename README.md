@@ -1,7 +1,13 @@
 # GA6 Night Chart — unattended watcher
 
 Polls the GA6 "The chart without a CSV" question (`q-night-chart-server`) **every
-30 seconds** from GitHub Actions, so it runs even when the laptop is off.
+30 seconds**, so it runs even when the laptop is off.
+
+- **Primary (since 2026-12-13): AWS server**, systemd unit `ga6-watch` — see
+  **[deploy/aws/](deploy/aws/README.md)**. `status.json` carries `"host": "aws"`.
+- **Standby: GitHub Actions.** Each run queues its successor (GitHub cron never fired on
+  this repo) and only polls when the AWS status is more than 15 min old.
+- **Kill switch + notifications** live on the dashboard (`control.json`, `events.json`).
 
 When a chart window opens it:
 
@@ -71,6 +77,7 @@ A 60-second smoke test: add `-f poll_seconds=60`.
 
 ## Documentation
 
+- **[deploy/aws/](deploy/aws/README.md)** — systemd unit, env template, link-update script for the AWS primary.
 - **[OPERATIONS.md](OPERATIONS.md)** — full manual: architecture, timeline, formats,
   troubleshooting, rotation, costs, cleanup, verified behaviour.
 - **[check.sh](check.sh)** — one-command health report with a verdict.

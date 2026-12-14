@@ -47,7 +47,7 @@ fi
 # ---------------------------------------------------------------- published status
 hdr "2. Published status (status.json)"
 if curl -fsS --max-time 25 "$RAW/status.json?x=$(date +%s)" -o "$TMP/status.json" 2>/dev/null; then
-  read -r UPDATED ACTIVE SCORE NOTE AGE < <(python3 - "$TMP/status.json" <<'PY'
+  read -r UPDATED ACTIVE SCORE NOTE AGE HOST < <(python3 - "$TMP/status.json" <<'PY'
 import calendar, json, sys, time
 d = json.load(open(sys.argv[1]))
 u = d.get("updated") or ""
@@ -55,11 +55,14 @@ try:
     age = int(time.time() - calendar.timegm(time.strptime(u, "%Y-%m-%dT%H:%M:%SZ")))
 except Exception:
     age = -1
-print(u, int(bool(d.get("active"))), d.get("score", 0), (d.get("note") or "-").replace(" ", "_"), age)
+print(u, int(bool(d.get("active"))), d.get("score", 0), (d.get("note") or "-").replace(" ", "_"), age, d.get("host") or "actions")
 PY
 )
   info "updated : $UPDATED  (age ${AGE}s)"
   info "active  : $ACTIVE   score: $SCORE   note: ${NOTE//_/ }"
+  info "host    : $HOST"
+  AWS_FRESH=0; [ "$HOST" = "aws" ] && [ "$AGE" -ge 0 ] && [ "$AGE" -lt 1200 ] && AWS_FRESH=1
+  [ "$AWS_FRESH" = 1 ] && ok "AWS primary (systemd ga6-watch) is publishing"
   if [ "$SCORE" -ge 1 ] 2>/dev/null; then
     ok "SOLVED — full mark recorded"
   elif [ "$AGE" -lt 0 ]; then
@@ -131,7 +134,7 @@ if have gh; then
     warn "could not list runs (gh auth?)"
   fi
   running=$(gh run list --repo "$REPO" --workflow watch.yml --limit 10 --json status --jq '[.[]|select(.status=="in_progress" or .status=="queued" or .status=="pending")]|length' 2>/dev/null || echo 0)
-  if [ "${running:-0}" -gt 0 ]; then ok "$running run(s) active/queued — coverage present"; else bad "no active or queued watcher run"; VERDICT=1; fi
+  if [ "${running:-0}" -gt 0 ]; then ok "$running run(s) active/queued — coverage present"; elif [ "${AWS_FRESH:-0}" = 1 ]; then warn "no Actions standby run queued (AWS primary is covering)"; else bad "no active or queued watcher run"; VERDICT=1; fi
 
   hdr "6. Watchdog (latest 3)"
   gh run list --repo "$REPO" --workflow ga6-watchdog --limit 3 \

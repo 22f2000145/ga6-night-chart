@@ -5,6 +5,15 @@ description: Check, explain and operate the GA6 "chart without a CSV" overnight 
 
 # GA6 night chart — watcher operations
 
+**Since 2026-12-13 the PRIMARY watcher is the AWS server** (`ssh -i <key>.pem ubuntu@<server-ip>`,
+systemd unit `ga6-watch`, code `~/ga6-night-chart`, secrets `~/ga6-night-chart.env` (600), log `~/ga6-night-chart.out`,
+`status.json` has `"host":"aws"`). GitHub Actions is a STANDBY backup: each run queues its successor (GitHub cron never
+fired on this repo) and only polls when AWS status is >15 min old. LLM fallback = Claude Code CLI with the tg-agent
+subscription token (Read of chart.png only), then Gemini. Fresh chart link -> user runs `deploy/aws/ga6-set-link.sh` themselves.
+Server checks: `systemctl status ga6-watch`, `tail ~/ga6-night-chart.out`.
+Kill switch = `control.json` `{"paused": true}` (website button or edit on GitHub); notifications = `events.json` feed on the
+dashboard (NO Telegram: user refused). Tests: `python tests/test_watcher.py --live` on the server (copy to a temp dir).
+
 An unattended agent that polls the GA6 chart status **every 30 seconds** on GitHub Actions,
 extracts the revenue values with headless Chromium when the chart opens, publishes
 `report.json` in a public repo, and submits the commit permalink to the grader.
