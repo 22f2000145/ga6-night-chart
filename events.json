@@ -32,83 +32,11 @@
   "text": "Watcher started on aws: checking every 30s"
  },
  {
-  "id": "1797456621124-aws",
-  "t": "2026-12-16T21:30:21Z",
-  "host": "aws",
-  "level": "success",
-  "kind": "chart_open",
-  "text": "Chart is OPEN \u2014 aws watcher is extracting and submitting now"
- },
- {
-  "id": "1797456715656-aws",
-  "t": "2026-12-16T21:31:55Z",
-  "host": "aws",
-  "level": "error",
-  "kind": "submit_error",
-  "text": "Submission to the grader failed (attempt 1/8)"
- },
- {
-  "id": "1797456835751-aws",
-  "t": "2026-12-16T21:33:55Z",
-  "host": "aws",
-  "level": "error",
-  "kind": "submit_error",
-  "text": "Submission to the grader failed (attempt 2/8)"
- },
- {
-  "id": "1797456956203-aws",
-  "t": "2026-12-16T21:35:56Z",
-  "host": "aws",
-  "level": "error",
-  "kind": "submit_error",
-  "text": "Submission to the grader failed (attempt 3/8)"
- },
- {
-  "id": "1797457076270-aws",
-  "t": "2026-12-16T21:37:56Z",
-  "host": "aws",
-  "level": "error",
-  "kind": "submit_error",
-  "text": "Submission to the grader failed (attempt 4/8)"
- },
- {
-  "id": "1797457195896-aws",
-  "t": "2026-12-16T21:39:55Z",
-  "host": "aws",
-  "level": "error",
-  "kind": "submit_error",
-  "text": "Submission to the grader failed (attempt 5/8)"
- },
- {
-  "id": "1797457315894-aws",
-  "t": "2026-12-16T21:41:55Z",
-  "host": "aws",
-  "level": "error",
-  "kind": "submit_error",
-  "text": "Submission to the grader failed (attempt 6/8)"
- },
- {
-  "id": "1797457436243-aws",
-  "t": "2026-12-16T21:43:56Z",
-  "host": "aws",
-  "level": "error",
-  "kind": "submit_error",
-  "text": "Submission to the grader failed (attempt 7/8)"
- },
- {
-  "id": "1797457556152-aws",
-  "t": "2026-12-16T21:45:56Z",
-  "host": "aws",
-  "level": "error",
-  "kind": "submit_error",
-  "text": "Submission to the grader failed (attempt 8/8)"
- },
- {
-  "id": "1797457588522-aws",
-  "t": "2026-12-16T21:46:28Z",
-  "host": "aws",
-  "level": "error",
-  "kind": "attempt_cap",
-  "text": "All 8 attempts used while the chart was open; still watching"
+  "id": "1797458500662-actions",
+  "t": "2026-12-16T22:01:40Z",
+  "host": "actions",
+  "level": "warn",
+  "kind": "takeover",
+  "text": "AWS watcher went quiet \u2014 GitHub Actions backup is now checking every 30s"
  }
 ]
