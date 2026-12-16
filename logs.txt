@@ -11393,3 +11393,6 @@
 2026-12-17 02:59:50 no chart open
 2026-12-17 03:00:21 chart is OPEN (best so far 0, attempt 1/8)
 2026-12-17 03:00:21 EVENT [success] chart_open: Chart is OPEN — aws watcher is extracting and submitting now
+2026-12-17 03:00:46 extraction incomplete (assignment='ENTIAL', 0/? dates); trying LLM fallback
+2026-12-17 03:00:53 claude fallback: 12 dates
+2026-12-17 03:00:53 after fallback: 12 dates
