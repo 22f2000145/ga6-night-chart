@@ -11480,3 +11480,6 @@
 2026-12-17 03:15:36 submit HTTP 400 Invalid redirect value. Use "follow" or "manual". To use "error", enable the fetch_redirect_error compatibility flag.
 2026-12-17 03:15:46 submit HTTP 400 Invalid redirect value. Use "follow" or "manual". To use "error", enable the fetch_redirect_error compatibility flag.
 2026-12-17 03:15:56 EVENT [error] submit_error: Submission to the grader failed (attempt 8/8)
+2026-12-17 03:16:28 chart is OPEN (best so far 0, attempt 9/8)
+2026-12-17 03:16:28 attempt cap reached; still watching status
+2026-12-17 03:16:28 EVENT [error] attempt_cap: All 8 attempts used while the chart was open; still watching

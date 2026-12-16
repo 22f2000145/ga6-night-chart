@@ -102,5 +102,13 @@
   "level": "error",
   "kind": "submit_error",
   "text": "Submission to the grader failed (attempt 8/8)"
+ },
+ {
+  "id": "1797457588522-aws",
+  "t": "2026-12-16T21:46:28Z",
+  "host": "aws",
+  "level": "error",
+  "kind": "attempt_cap",
+  "text": "All 8 attempts used while the chart was open; still watching"
  }
 ]
