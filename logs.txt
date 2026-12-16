@@ -5978,3 +5978,6 @@
 2026-12-16 21:29:29 no chart open
 2026-12-16 21:30:01 chart is OPEN (best so far 0, attempt 1/8)
 2026-12-16 21:30:01 EVENT [success] chart_open: Chart is OPEN — actions watcher is extracting and submitting now
+2026-12-16 21:30:25 extraction incomplete (assignment='ENTIAL', 0/? dates); trying LLM fallback
+2026-12-16 21:30:25 attempt failed: RuntimeError could not extract assignment/values (assignment='ENTIAL', dates=0)
+2026-12-16 21:30:25 EVENT [error] attempt_failed: Attempt 1/8 failed: RuntimeError: could not extract assignment/values (assignment='ENTIAL', dates=0)
