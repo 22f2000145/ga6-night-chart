@@ -38,5 +38,13 @@
   "level": "success",
   "kind": "chart_open",
   "text": "Chart is OPEN \u2014 aws watcher is extracting and submitting now"
+ },
+ {
+  "id": "1797456715656-aws",
+  "t": "2026-12-16T21:31:55Z",
+  "host": "aws",
+  "level": "error",
+  "kind": "submit_error",
+  "text": "Submission to the grader failed (attempt 1/8)"
  }
 ]
