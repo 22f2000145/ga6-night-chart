@@ -64,83 +64,11 @@
   "text": "AWS watcher went quiet \u2014 GitHub Actions backup is now checking every 30s"
  },
  {
-  "id": "1797456601763-actions",
-  "t": "2026-12-16T21:30:01Z",
+  "id": "1797459233503-actions",
+  "t": "2026-12-16T22:13:53Z",
   "host": "actions",
-  "level": "success",
-  "kind": "chart_open",
-  "text": "Chart is OPEN \u2014 actions watcher is extracting and submitting now"
- },
- {
-  "id": "1797456625192-actions",
-  "t": "2026-12-16T21:30:25Z",
-  "host": "actions",
-  "level": "error",
-  "kind": "attempt_failed",
-  "text": "Attempt 1/8 failed: RuntimeError: could not extract assignment/values (assignment='ENTIAL', dates=0)"
- },
- {
-  "id": "1797456678794-actions",
-  "t": "2026-12-16T21:31:18Z",
-  "host": "actions",
-  "level": "error",
-  "kind": "attempt_failed",
-  "text": "Attempt 2/8 failed: RuntimeError: could not extract assignment/values (assignment='ENTIAL', dates=0)"
- },
- {
-  "id": "1797456732047-actions",
-  "t": "2026-12-16T21:32:12Z",
-  "host": "actions",
-  "level": "error",
-  "kind": "attempt_failed",
-  "text": "Attempt 3/8 failed: RuntimeError: could not extract assignment/values (assignment='ENTIAL', dates=0)"
- },
- {
-  "id": "1797456785213-actions",
-  "t": "2026-12-16T21:33:05Z",
-  "host": "actions",
-  "level": "error",
-  "kind": "attempt_failed",
-  "text": "Attempt 4/8 failed: RuntimeError: could not extract assignment/values (assignment='ENTIAL', dates=0)"
- },
- {
-  "id": "1797456838545-actions",
-  "t": "2026-12-16T21:33:58Z",
-  "host": "actions",
-  "level": "error",
-  "kind": "attempt_failed",
-  "text": "Attempt 5/8 failed: RuntimeError: could not extract assignment/values (assignment='ENTIAL', dates=0)"
- },
- {
-  "id": "1797456891677-actions",
-  "t": "2026-12-16T21:34:51Z",
-  "host": "actions",
-  "level": "error",
-  "kind": "attempt_failed",
-  "text": "Attempt 6/8 failed: RuntimeError: could not extract assignment/values (assignment='ENTIAL', dates=0)"
- },
- {
-  "id": "1797456944861-actions",
-  "t": "2026-12-16T21:35:44Z",
-  "host": "actions",
-  "level": "error",
-  "kind": "attempt_failed",
-  "text": "Attempt 7/8 failed: RuntimeError: could not extract assignment/values (assignment='ENTIAL', dates=0)"
- },
- {
-  "id": "1797456998090-actions",
-  "t": "2026-12-16T21:36:38Z",
-  "host": "actions",
-  "level": "error",
-  "kind": "attempt_failed",
-  "text": "Attempt 8/8 failed: RuntimeError: could not extract assignment/values (assignment='ENTIAL', dates=0)"
- },
- {
-  "id": "1797457029612-actions",
-  "t": "2026-12-16T21:37:09Z",
-  "host": "actions",
-  "level": "error",
-  "kind": "attempt_cap",
-  "text": "All 8 attempts used while the chart was open; still watching"
+  "level": "warn",
+  "kind": "takeover",
+  "text": "AWS watcher went quiet \u2014 GitHub Actions backup is now checking every 30s"
  }
 ]
