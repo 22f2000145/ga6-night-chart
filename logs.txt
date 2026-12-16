@@ -11414,3 +11414,14 @@
 2026-12-17 03:03:35 submit HTTP 400 Invalid redirect value. Use "follow" or "manual". To use "error", enable the fetch_redirect_error compatibility flag.
 2026-12-17 03:03:45 submit HTTP 400 Invalid redirect value. Use "follow" or "manual". To use "error", enable the fetch_redirect_error compatibility flag.
 2026-12-17 03:03:55 EVENT [error] submit_error: Submission to the grader failed (attempt 2/8)
+2026-12-17 03:04:28 chart is OPEN (best so far 0, attempt 3/8)
+2026-12-17 03:04:50 extraction incomplete (assignment='ENTIAL', 0/? dates); trying LLM fallback
+2026-12-17 03:04:55 claude fallback: 12 dates
+2026-12-17 03:04:55 after fallback: 12 dates
+2026-12-17 03:04:56 submit HTTP 400 Invalid redirect value. Use "follow" or "manual". To use "error", enable the fetch_redirect_error compatibility flag.
+2026-12-17 03:05:06 submit HTTP 400 Invalid redirect value. Use "follow" or "manual". To use "error", enable the fetch_redirect_error compatibility flag.
+2026-12-17 03:05:16 submit HTTP 400 Invalid redirect value. Use "follow" or "manual". To use "error", enable the fetch_redirect_error compatibility flag.
+2026-12-17 03:05:26 submit HTTP 400 Invalid redirect value. Use "follow" or "manual". To use "error", enable the fetch_redirect_error compatibility flag.
+2026-12-17 03:05:36 submit HTTP 400 Invalid redirect value. Use "follow" or "manual". To use "error", enable the fetch_redirect_error compatibility flag.
+2026-12-17 03:05:46 submit HTTP 400 Invalid redirect value. Use "follow" or "manual". To use "error", enable the fetch_redirect_error compatibility flag.
+2026-12-17 03:05:56 EVENT [error] submit_error: Submission to the grader failed (attempt 3/8)
