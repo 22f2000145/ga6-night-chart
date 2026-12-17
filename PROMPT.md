@@ -11,10 +11,15 @@ What it will ask for, in this order (have these ready):
 |---|---|---|---|
 | 1 | GitHub login: run `gh auth login` yourself, **or** paste a classic token with scopes `repo`, `workflow` | https://github.com/settings/tokens | yes |
 | 2 | Your GA6 token line (`email=...&quizSign=...&questionId=...`) | the console snippet below, run on the signed-in GA6 page | yes |
-| 3 | Gemini API key | https://aistudio.google.com/apikey | optional |
-| 4 | Server public IP + the `.pem` key (a file path, or paste its contents) | AWS EC2 → Launch instance (Ubuntu, t3.micro, SSH from My IP) | only for AWS |
-| 5 | Fine-grained GitHub token, **Contents: Read and write** on the new repo only | GitHub → Settings → Developer settings → Fine-grained tokens | only for AWS |
-| 6 | Claude token (`claude setup-token` output) | run `claude setup-token` on your laptop | optional, AWS |
+| 3 | **Claude login token** (starts `sk-ant-oat`) | run `claude setup-token` in a terminal with Claude Code installed (`npm i -g @anthropic-ai/claude-code`) | **strongly recommended**: it reads the chart's digit images |
+| 4 | Gemini API key (`AIza…` or `AQ.…`) | https://aistudio.google.com/apikey → Create API key (free) | recommended: second reader |
+| 5 | Server public IP + the `.pem` key (a file path, or paste its contents) | AWS EC2 → Launch instance (Ubuntu, t3.micro, SSH from My IP) | only for AWS |
+| 6 | Fine-grained GitHub token, **Contents: Read and write** on the new repo only | GitHub → Settings → Developer settings → Fine-grained tokens | only for AWS |
+
+**Why the Claude token matters:** the chart shows each exact value only as a small picture of digits
+(after you click a date). Claude reads those pictures exactly. Without it, values come from Gemini or
+plain OCR, and plain OCR misreads the slashed zero. Anything you paste into a chat stays in its
+history: revoke these tokens after GA6 closes.
 
 **Getting your GA6 token (item 2):** open the GA6 exam page and sign in, press **F12** → **Console**
 (Chrome may ask you to type `allow pasting` first), paste this and press Enter:
@@ -63,7 +68,7 @@ CREDENTIALS: I will paste them in this chat when you ask
 - The moment I paste one, save it to a private file without printing it, then refer only to
   the file. Never repeat its value back to me.
     mkdir -p ~/.ga6-secrets && chmod 700 ~/.ga6-secrets
-    file per secret, chmod 600: gh_token, ga6_query, gemini_key, push_token, claude_token, server.pem (chmod 400)
+    file per secret, chmod 600: gh_token, ga6_query, claude_token, gemini_key, push_token, server.pem (chmod 400)
 - For my GA6 token, ask me to run the console snippet from AGENTS.md section 3 on the signed-in
   GA6 page, and give me that snippet in your message. I will paste the printed line
   (email=...&quizSign=...&questionId=...). If I paste a full URL, keep only the part after "?".
@@ -76,7 +81,8 @@ CREDENTIALS: I will paste them in this chat when you ask
   Never put a secret in a command argument, a commit, a log, the dashboard, README, or any repo
   file. The repo is PUBLIC.
 - Check that each credential works right after I give it (gh auth status; GA6 link -> HTTP 200 on
-  /night-chart-status; ssh login; git push --dry-run -> "push ok"). If it fails, tell me exactly
+  /night-chart-status; Claude token -> replies CLAUDE-OK (AGENTS.md 4b); Gemini key -> HTTP 200
+  (AGENTS.md 4c); ssh login; git push --dry-run -> "push ok"). If it fails, tell me exactly
   what is wrong (expired, wrong scope, wrong repo) and ask for a new one.
 - My email and quizSign are secrets too: never print them and never write them to logs.
 
@@ -87,7 +93,8 @@ NON-NEGOTIABLE RULES (from AGENTS.md section 0)
 - Ask me before anything costly or irreversible that this prompt does not already cover.
 
 FINISH (AGENTS.md 5.3)
-- Run check.sh; it must say HEALTHY. If AWS: status.json must show "host": "aws".
+- Run check.sh; it must say HEALTHY. If AWS: status.json must show "host": "aws", and the test
+  suite with --live must pass on the server (AGENTS.md 5.2, checks 5 and 6).
 - Delete ~/.ga6-secrets/ga6_query and any secret files you no longer need (keep nothing on
   disk that the watcher does not use). Tell me which ones you deleted.
 - Give me a short final report: repo URL, dashboard URL, which host is primary, current status
@@ -101,6 +108,7 @@ FINISH (AGENTS.md 5.3)
 ```text
 Read https://raw.githubusercontent.com/Atulpandey1226/ga6-night-chart/main/AGENTS.md section 6 and
 check my watcher repo <owner/name>: run check.sh, look in the logs for any chart opening,
-submission, score or error, and fix anything that is not HEALTHY. Ask me for a credential only if
+submission, score or error (including "401 OAuth access token is invalid", which means my Claude
+token needs replacing), and fix anything that is not HEALTHY. Ask me for a credential only if
 a fix needs one (e.g. an expired GA6 token: give me the console snippet from AGENTS.md section 3) and never print it back.
 ```

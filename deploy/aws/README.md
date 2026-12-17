@@ -13,6 +13,7 @@ public repo (`OWNER/NAME`).
 | `ga6-watch.service` | `/etc/systemd/system/ga6-watch.service` on the server |
 | `ga6-night-chart.env.example` | `~/ga6-night-chart.env` on the server (mode 600, real values) |
 | `ga6-set-link.sh` | runs on **your laptop**; sends a fresh chart link to the server and restarts it |
+| `ga6-set-claude-token.sh` | runs on **your laptop**; tests a new Claude token, puts it on the server + GitHub secret |
 
 Tested on Ubuntu 26.04, t3.micro (1 GB RAM + 2 GB swap), Python 3.14, Playwright 1.66.
 
@@ -79,19 +80,32 @@ GH_PUSH_TOKEN="$(grep '^GH_PUSH_TOKEN=' ~/ga6-night-chart.env | cut -d= -f2-)" g
 
 You should see `push ok`. If not, check the token's repo and permission.
 
-## Step 5 (optional): Claude fallback
+## Step 5 (strongly recommended): Claude + Gemini digit readers
 
-The Claude fallback is used only when the direct parsers find fewer than 3 date codes. Claude
-gets only `chart.png`, read-only.
+The chart shows each exact value only as a small digit image (slashed-zero font). The watcher reads
+those images with **Claude** first, then **Gemini**, with tesseract as a tie-breaker. On its own,
+tesseract misreads the slashed zero as 6. Claude only gets a temporary folder holding the image,
+read-only.
 
 ```bash
 curl -fsSL https://claude.ai/install.sh | bash        # installs ~/.local/bin/claude
 ~/.local/bin/claude --version
 ```
 
-On your laptop, run `claude setup-token` and copy the token. Put it in `~/ga6-night-chart.env` as
-`CLAUDE_CODE_OAUTH_TOKEN=...`, and set `CLAUDE_BIN=/home/ubuntu/.local/bin/claude`.
-`GEMINI_API_KEY=...` also works as a second fallback.
+On your laptop, run `claude setup-token` and copy the token. In `~/ga6-night-chart.env` set
+`CLAUDE_CODE_OAUTH_TOKEN=...`, `CLAUDE_BIN=/home/ubuntu/.local/bin/claude` and
+`GEMINI_API_KEY=...` (https://aistudio.google.com/apikey). Then test both (nothing is echoed):
+
+```bash
+E=~/ga6-night-chart.env; D=$(mktemp -d); (cd $D && CLAUDE_CODE_OAUTH_TOKEN=$(grep '^CLAUDE_CODE_OAUTH_TOKEN=' $E | cut -d= -f2-) \
+  HOME=$D timeout 120 ~/.local/bin/claude -p "Reply with exactly the word CLAUDE-OK" --output-format text); rm -rf $D
+printf 'x-goog-api-key: %s\n' "$(grep '^GEMINI_API_KEY=' $E | cut -d= -f2-)" > /tmp/gh.$$ && chmod 600 /tmp/gh.$$ && \
+  curl -s -o /dev/null -w "gemini HTTP %{http_code}\n" -H @/tmp/gh.$$ \
+  "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest"; rm -f /tmp/gh.$$
+```
+
+Expected: `CLAUDE-OK` and `gemini HTTP 200`. A Claude token can stop working (`401 OAuth access
+token is invalid`); replace it with `ga6-set-claude-token.sh` (Step 7).
 
 ## Step 6: Install and start the service
 
@@ -119,6 +133,19 @@ GA6_HOST=ubuntu@<server-public-ip> GA6_KEY=~/.ssh/<key>.pem bash deploy/aws/ga6-
 Paste the link (the input is hidden). The script checks the link with GA6 first (it must return
 HTTP 200), replaces `GA6_QUERY` in the env file, restarts the unit, and shows the last log lines.
 If you use the Actions backup too, update that secret as well (README section 7).
+
+A new Claude token (after `claude setup-token`):
+
+```bash
+GA6_HOST=ubuntu@<server-public-ip> GA6_KEY=~/.ssh/<key>.pem REPO=<owner>/<name> bash deploy/aws/ga6-set-claude-token.sh
+```
+
+It tests the token on the server before changing anything, then updates the env file and the
+`CLAUDE_CODE_OAUTH_TOKEN` secret and restarts the unit. Restart the Actions backup afterwards
+(AGENTS.md section 6): a running job keeps the old secret.
+
+After a chart window, the raw page and a screenshot of each attempt are saved on the server in
+`~/ga6-dumps/` (newest 40 files, never committed: they can show your email).
 
 ## Operate
 

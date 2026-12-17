@@ -265,3 +265,22 @@ Setup from scratch: [README.md](README.md) (people), [AGENTS.md](AGENTS.md) (age
 - **Leak guards:** log redaction by value and by token shape; every commit's added lines are scanned and a
   secret-bearing change is discarded; `publish()` refuses a report that looks like it carries a secret.
 - **Tests:** `python tests/test_watcher.py [--live]` (fake GA6 + GitHub server, decoy secrets only; 39 checks).
+
+## 2026-12-17: first real chart window, what it taught us
+
+- **The page** ("Revenue Observatory", open 03:00–~06:00 IST): visible `Assignment ID: <24 hex>`,
+  a CONFIDENTIAL watermark, an SVG plot, and buttons D01–D12 under `#dates`. Each exact value is
+  only a ~96×33 PNG of digits (slashed zero) in `#tooltip`, shown after a click. The page script
+  holds `points [{label, bucket, img}]` with bucket ≈ value ÷ 5,000.
+- **What went wrong:** the ID regex matched "ID" inside "CONFIDENTIAL" (`ENTIAL`); no values were
+  in the DOM, so the LLM read the plot and returned bucket × 5,000 for every date; the 8 attempts
+  were spent on grader errors (`HTTP 400 Invalid redirect value`, a grader-side bug reported by
+  several students in the question's discussion); nothing was saved to study afterwards.
+- **Fixes:** whole-word / 24-hex assignment IDs; click every date and read the digit images
+  (Claude → Gemini → tesseract, digit-shape consensus, bucket check); canvas text, JSON.parse and
+  inline-script capture; keep re-submitting while the grader errors; attempts reset per window;
+  raw page + screenshot kept on the server in `~/ga6-dumps/`.
+- **Readers measured on slashed-zero test images:** Claude 8/8 exact, `gemini-flash-lite-latest`
+  8/8, tesseract 1/8 (reads 0 as 6). `gemini-flash-latest` gave 503/timeouts, `gemini-2.5-flash`
+  404 on the old key. The Claude subscription token can stop working without warning (401):
+  rotate it with `deploy/aws/ga6-set-claude-token.sh`.

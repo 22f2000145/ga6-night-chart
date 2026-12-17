@@ -7,11 +7,14 @@ with no laptop needed. When the chart opens it:
 
 1. opens `/questionData` in headless Chromium (Playwright),
 2. reads the chart's data (Chart.js / Plotly / ECharts / Highcharts, SVG/DOM, hover tooltips, JSON
-   responses). If fewer than 3 date codes are found, it asks an LLM to read the screenshot
-   (Claude Code CLI first, then Gemini),
+   responses, canvas text, inline scripts), and **clicks every date button**. On the real chart
+   ("Revenue Observatory", 17 Dec) each exact value is only a small digit image in the tooltip: it
+   reads those with **Claude** (primary), **Gemini** and tesseract, reconciles digit shapes across
+   images and checks each value against the plotted bucket (≈ value ÷ $5,000),
 3. writes `report.json` (`{"assignment": "...", "values": {"D01": 12345, ...}}`) plus `extract.txt`,
 4. commits and pushes them, then submits the **commit permalink** to the grader,
-5. retries up to 8 times while the chart stays open, and stops at a full mark.
+5. retries up to 8 times while the chart stays open (re-submitting as long as the grader errors),
+   and stops at a full mark.
 
 Live dashboard for this copy: **https://atul1226.in/ga6-night-chart/**
 (also `https://atulpandey1226.github.io/ga6-night-chart/`)
@@ -70,7 +73,8 @@ Live dashboard for this copy: **https://atul1226.in/ga6-night-chart/**
 | `gh` CLI, logged in | every command below | https://cli.github.com → `gh auth login` |
 | `git`, `python3` (3.10+), `curl` | clone, scripts | `sudo apt install -y git python3 python3-venv curl` |
 | Your GA6 chart link | the secret `GA6_QUERY` | section 3 |
-| *(optional)* Gemini API key | free LLM fallback on Actions | https://aistudio.google.com/apikey |
+| **Claude login token** (strongly recommended) | reads the digit images exactly | `claude setup-token` (Claude Code CLI) |
+| Gemini API key (recommended) | second digit reader | https://aistudio.google.com/apikey |
 | *(optional)* Linux server (e.g. AWS t3.micro, Ubuntu) | always-on primary | section 5 |
 
 Check the tools first. All of these must print a version or "Logged in":
@@ -162,7 +166,8 @@ The repo **must be public**, because the grader opens your permalink.
 
 ```bash
 printf '%s' "$Q" | gh secret set GA6_QUERY --repo "$REPO"
-gh secret set GEMINI_API_KEY --repo "$REPO"          # optional: paste the key at the prompt
+gh secret set CLAUDE_CODE_OAUTH_TOKEN --repo "$REPO" # paste the `claude setup-token` output at the prompt
+gh secret set GEMINI_API_KEY --repo "$REPO"          # paste the Gemini key at the prompt
 gh secret list --repo "$REPO"                        # names only
 ```
 
@@ -247,6 +252,11 @@ old is normal.
 | `push failed` in the server log | `GH_PUSH_TOKEN` missing or expired | deploy/aws/README.md → step 4 |
 | `could not extract assignment/values` | unknown chart format and the LLM failed | inspect `extract.txt` / run log; set `GEMINI_API_KEY` or the Claude token |
 | `gemini fallback HTTP 429` | free-tier rate limit | retried on the next attempt |
+| `401 OAuth access token is invalid` | Claude token revoked/expired | `claude setup-token`, then `deploy/aws/ga6-set-claude-token.sh`; restart the Actions chain (AGENTS.md §6) |
+| `gemini … HTTP 503` or timeout | model overloaded | next model tried automatically (`GEMINI_MODELS`) |
+| `no reading fits bucket` | digit images read inconsistently | check the Claude token; inspect `~/ga6-dumps/` on the server |
+| `submit HTTP 400 Invalid redirect value` | grader bug (17 Dec) | keeps re-submitting while open; post your permalink in the question's discussion |
+| All values are multiples of 5,000 | the plot was read, not the digit images | Claude/Gemini missing or failing: fix the token/key |
 | Tests: `exitCode=127` for Chromium | missing system libraries | `sudo .venv/bin/python -m playwright install-deps chromium` |
 
 [OPERATIONS.md](OPERATIONS.md) covers more: architecture, data formats, the security model,

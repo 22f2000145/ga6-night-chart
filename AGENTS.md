@@ -7,6 +7,26 @@ step fails twice, stop and report the exact command and its output to the user.
 Read [README.md](README.md) once for context. This file is its gated form. A ready-to-paste
 prompt that starts an agent on this runbook is in [PROMPT.md](PROMPT.md).
 
+**What the chart looks like (first seen 17 Dec 2026, 03:00–06:00 IST).** The page is a "Revenue
+Observatory": a visible line `Assignment ID: <24 hex characters>`, a CONFIDENTIAL watermark, an SVG
+plot, and buttons D01…D12 under `#dates`. The **exact value of a date is only a small digit image**
+(about 96×33 px, slashed-zero font) in `#tooltip`, shown after its button is clicked. The page script
+also holds `points = [{label, bucket, img}]`, where bucket ≈ value ÷ $5,000. The watcher clicks every
+date, reads each image with **Claude** (primary), **Gemini** (second) and tesseract (tie-breaker),
+reconciles digit shapes across images and checks every value against its bucket. Reading the plot
+alone gives bucket × 5,000, which scores 0. That is why the Claude token matters.
+
+**Credentials, in the order you will ask for them** (one per message, only when the step needs it):
+
+| # | Credential | Step | Needed? |
+|---|---|---|---|
+| 1 | GitHub login (`gh auth login`, or a classic token: `repo` + `workflow`) | 2 | yes |
+| 2 | GA6 token line (`email=…&quizSign=…&questionId=…`) | 3 | yes |
+| 3 | Claude login token (`claude setup-token`) | 4b | **strongly recommended**: the primary digit reader |
+| 4 | Gemini API key (https://aistudio.google.com/apikey) | 4c | recommended: second reader |
+| 5 | Server IP + `.pem` key | 5.1 | AWS only |
+| 6 | Fine-grained GitHub token, Contents read+write on the repo | 5.2 | AWS only |
+
 ---
 
 ## 0. Rules (never break these)
@@ -19,8 +39,11 @@ prompt that starts an agent on this runbook is in [PROMPT.md](PROMPT.md).
    command argument, commit, log, repo file or the dashboard. Pass it through stdin or files
    (`gh secret set X < file`, `gh auth login --with-token < file`). Check secrets by *name*
    only (`gh secret list`). The student's email and `quizSign` count as secrets.
-   Credential files: `gh_token`, `ga6_query`, `gemini_key`, `push_token`, `claude_token`,
-   `server.pem`.
+   Credential files: `gh_token`, `ga6_query`, `claude_token`, `gemini_key`, `push_token`,
+   `server.pem`. To save a pasted value without echoing it, use a heredoc with a quoted marker,
+   e.g. `umask 077; cat > ~/.ga6-secrets/claude_token <<'EOF'` … `EOF`, then strip whitespace:
+   `tr -d ' \r\n' < f > f.tmp && mv f.tmp f`. A value pasted in the chat stays in its history:
+   tell the user to revoke or rotate it after GA6 closes.
 3. **Keep `CHECK_SECONDS=30`.** Don't change the poll cadence.
 4. **Never force-push `main`** and never rewrite history. The watcher commits every ~7.5 min. If
    a push is rejected, use `git pull --rebase` and push again.
@@ -125,9 +148,50 @@ gh secret set GA6_QUERY --repo "$REPO" < ~/.ga6-secrets/ga6_query
 gh secret list --repo "$REPO"
 ```
 
-**Verify:** `GA6_QUERY` is listed. Then ask the user whether they want the optional free Gemini
-fallback. If yes, ask for the key (https://aistudio.google.com/apikey), save it to
-`~/.ga6-secrets/gemini_key`, and run `gh secret set GEMINI_API_KEY --repo "$REPO" < ~/.ga6-secrets/gemini_key`.
+**Verify:** `GA6_QUERY` is listed.
+
+### 4b. Claude login token (primary digit reader; strongly recommended)
+
+Ask the user, in one message:
+
+> I need a Claude login token. It lets the watcher read the chart's digit images exactly (without it,
+> values are likely to be wrong). On your computer, in a terminal where Claude Code is installed
+> (`npm i -g @anthropic-ai/claude-code` if not), run **`claude setup-token`**, sign in when the
+> browser opens, and paste the token it prints (it starts with `sk-ant-oat`). It uses your Claude
+> subscription; no API billing.
+
+Save it to `~/.ga6-secrets/claude_token` (rule 2), then test it. The token goes through the
+environment, never the command line:
+
+```bash
+command -v claude >/dev/null || npm i -g @anthropic-ai/claude-code
+(D=$(mktemp -d); cd "$D" && CLAUDE_CODE_OAUTH_TOKEN="$(cat ~/.ga6-secrets/claude_token)" HOME="$D" \
+  timeout 120 claude -p "Reply with exactly the word CLAUDE-OK" --output-format text; rm -rf "$D")
+gh secret set CLAUDE_CODE_OAUTH_TOKEN --repo "$REPO" < ~/.ga6-secrets/claude_token
+```
+
+**Verify:** the reply contains `CLAUDE-OK`, and `gh secret list` shows `CLAUDE_CODE_OAUTH_TOKEN`.
+`401 OAuth access token is invalid` → the token is wrong or was revoked: ask the user to run
+`claude setup-token` again. If the user declines, continue, but tell them that the values will
+then come from Gemini or tesseract only (tesseract misreads the slashed zero as 6).
+
+### 4c. Gemini API key (second reader; recommended)
+
+Ask the user for a Gemini API key: https://aistudio.google.com/apikey → **Create API key** (free).
+Keys look like `AIza…` or `AQ.…`. Save it to `~/.ga6-secrets/gemini_key`, then test it.
+`printf` is a shell builtin, so the key never appears in a process list:
+
+```bash
+umask 077; printf 'x-goog-api-key: %s\n' "$(cat ~/.ga6-secrets/gemini_key)" > ~/.ga6-secrets/gemini_hdr
+curl -s -o /dev/null -w "HTTP %{http_code}\n" -H @"$HOME/.ga6-secrets/gemini_hdr" \
+  "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-lite-latest"
+rm -f ~/.ga6-secrets/gemini_hdr
+gh secret set GEMINI_API_KEY --repo "$REPO" < ~/.ga6-secrets/gemini_key
+```
+
+**Verify:** `HTTP 200`. `400`/`403` → wrong key: ask again. `404` → the model name changed: list
+the models (same curl, URL ending `/models?pageSize=200`) and set `GEMINI_MODEL` in the workflow
+and the server env to a current `*flash-lite*` model.
 
 ```bash
 gh api -X POST "repos/$REPO/pages" -f "source[branch]=main" -f "source[path]=/" >/dev/null 2>&1 || true
@@ -178,17 +242,23 @@ Run Steps 2, 4 and 6 of [deploy/aws/README.md](deploy/aws/README.md) over ssh, i
 the swap commands if `swapon --show` already lists swap). For the secrets:
 
 * Ask the user for a fine-grained token (Step 3: Contents read+write, this repo only), and save
-  it to `~/.ga6-secrets/push_token`. Optionally ask for the Claude token (`claude setup-token`)
-  and save it to `~/.ga6-secrets/claude_token`.
+  it to `~/.ga6-secrets/push_token`. The Claude token and Gemini key were already collected in
+  4b/4c: reuse those files, don't ask again.
+* Install the Claude Code CLI on the server (deploy/aws/README.md Step 5):
+  `curl -fsSL https://claude.ai/install.sh | bash`, and the image readers from Step 2
+  (`pillow` in `.venv`, `sudo apt-get install -y tesseract-ocr`).
 * Write each value into the server's env file over stdin. Never put it in the ssh command line.
-  The helper below sets one key; use it for `GA6_QUERY`, `GH_PUSH_TOKEN` and, if given,
+  The helper below sets one key; use it for `GA6_QUERY`, `GH_PUSH_TOKEN`,
   `CLAUDE_CODE_OAUTH_TOKEN` and `GEMINI_API_KEY`:
   ```bash
   setenv(){ ssh -i "$KEY" "$HOST" "umask 077; V=\$(cat); E=~/ga6-night-chart.env; grep -v '^$1=' \$E > \$E.new; printf '%s=%s\n' '$1' \"\$V\" >> \$E.new; mv \$E.new \$E; chmod 600 \$E" < "$2"; }
   setenv GA6_QUERY ~/.ga6-secrets/ga6_query
   setenv GH_PUSH_TOKEN ~/.ga6-secrets/push_token
+  setenv CLAUDE_CODE_OAUTH_TOKEN ~/.ga6-secrets/claude_token
+  setenv GEMINI_API_KEY ~/.ga6-secrets/gemini_key
   ```
-* Set `GITHUB_REPOSITORY=$REPO` in the env file (not secret, so `sed -i` is fine).
+* Set `GITHUB_REPOSITORY=$REPO` and `CLAUDE_BIN=/home/ubuntu/.local/bin/claude` in the env file
+  (not secret, so `sed -i` is fine).
 
 **Verify, in order:**
 1. `.venv/bin/python -c ...` prints `chromium ok`.
@@ -197,12 +267,26 @@ the swap commands if `swapon --show` already lists swap). For the secrets:
    `no chart open` lines about 30 s apart.
 4. Within ~8 min: `curl -s https://raw.githubusercontent.com/$REPO/main/status.json` shows
    `"host": "aws"`.
+5. Claude works on the server, with the token from the env file (never echoed):
+   ```bash
+   ssh -i "$KEY" "$HOST" 'E=~/ga6-night-chart.env; D=$(mktemp -d); cd $D; T=$(grep "^CLAUDE_CODE_OAUTH_TOKEN=" $E | cut -d= -f2-)
+     B=$(grep "^CLAUDE_BIN=" $E | cut -d= -f2-); CLAUDE_CODE_OAUTH_TOKEN=$T HOME=$D timeout 120 $B -p "Reply with exactly the word CLAUDE-OK" --output-format text'
+   ```
+   → prints `CLAUDE-OK`.
+6. The whole test suite, including the live Claude digit-reading tests, passes on the server
+   (on a copy, so the running watcher is untouched):
+   ```bash
+   ssh -i "$KEY" "$HOST" 'rm -rf /tmp/t && cp -r ~/ga6-night-chart /tmp/t && cd /tmp/t && E=~/ga6-night-chart.env
+     export CLAUDE_CODE_OAUTH_TOKEN="$(grep "^CLAUDE_CODE_OAUTH_TOKEN=" $E | cut -d= -f2-)" CLAUDE_BIN="$(grep "^CLAUDE_BIN=" $E | cut -d= -f2-)"
+     ~/ga6-night-chart/.venv/bin/python tests/test_watcher.py --live 2>&1 | grep -E "FAIL|passed"; rm -rf /tmp/t'
+   ```
+   → `N/N passed` (L2/L3 prove Claude reads slashed-zero digit images exactly). It takes ~6 min.
 
 ### 5.3 Finish
 
 ```bash
 bash check.sh        # in ~/$NAME
-rm -f ~/.ga6-secrets/ga6_query ~/.ga6-secrets/push_token ~/.ga6-secrets/claude_token ~/.ga6-secrets/gemini_key
+rm -f ~/.ga6-secrets/ga6_query ~/.ga6-secrets/push_token ~/.ga6-secrets/claude_token ~/.ga6-secrets/gemini_key ~/.ga6-secrets/gemini_hdr
 # keep server.pem (needed to reach the server) and gh_token only if the user wants; ask
 ```
 
@@ -227,6 +311,23 @@ Then act on what it shows:
 | `push failed` on the server | `GH_PUSH_TOKEN` expired → ask for a new fine-grained token, `setenv GH_PUSH_TOKEN ...`, restart |
 | no runs and no AWS | `gh workflow enable watch.yml --repo "$REPO"`; then dispatch |
 | paused (`control.json`) | ask the user before un-pausing |
+| `401 OAuth access token is invalid` / `claude digits exit 1` | Claude token revoked or expired → ask the user to run `claude setup-token`, then have them run `GA6_HOST=… GA6_KEY=… REPO=… bash deploy/aws/ga6-set-claude-token.sh` (hidden prompt; tests first, updates server + secret). Then restart the Actions chain (below) |
+| `gemini … HTTP 503` / timeouts | that model is overloaded; the next one in `GEMINI_MODELS` is tried automatically. `404` → model retired: update `GEMINI_MODEL` |
+| `no reading fits bucket` / `readings differ` | digit reading disagreed. Look at `~/ga6-dumps/<time>.png` + `.json` on the server (raw page + screenshot, never committed) |
+| `submit HTTP 400 Invalid redirect value` | grader-side bug (17 Dec). The watcher keeps re-submitting while the chart is open; tell the user to post the commit permalink in the question's GitHub discussion |
+
+**Restart the Actions backup after changing a secret** (a running job keeps the old values). Cancel
+both the running and the queued run, then start a fresh one. It queues its own successor:
+
+```bash
+for id in $(gh run list --repo "$REPO" --workflow watch.yml --limit 5 --json databaseId,status \
+  --jq '.[] | select(.status=="in_progress" or .status=="pending" or .status=="queued") | .databaseId'); do
+  gh run cancel "$id" --repo "$REPO"; done; sleep 15; gh workflow run watch.yml --repo "$REPO"
+```
+
+**Verify:** `gh run list --repo "$REPO" --workflow watch.yml --limit 3` shows one `in_progress` and
+one `pending` run. Never dispatch a test run (`-f poll_seconds=…`) while the chain is live: it
+replaces the queued successor and the chain stops when it ends.
 
 After any fix, run check.sh again. **Verify:** HEALTHY.
 
@@ -234,8 +335,12 @@ After any fix, run check.sh again. **Verify:** HEALTHY.
 
 1. Edit in a clone, and run the tests on a copy:
    `PY=$PWD/.venv/bin/python; rm -rf /tmp/t && cp -r . /tmp/t && (cd /tmp/t && $PY tests/test_watcher.py)`.
-   **Verify:** `36/36 passed`. Chromium needs `install-deps`: run it on the server if your machine
-   lacks sudo.
+   **Verify:** `N/N passed` with no FAIL (59 offline tests as of 17 Dec; `--live` adds the Claude
+   tests, see 5.2 check 6). The suite needs Chromium, Pillow and tesseract: if your machine lacks
+   them, run it on the server.
+   Workflow edits: validate the YAML before pushing (`python -c "import yaml,sys;yaml.safe_load(open('.github/workflows/watch.yml'))"`).
+   A plain `run:` value containing `: ` breaks the file and GitHub silently drops the
+   `workflow_dispatch` trigger; use `run: |` blocks.
 2. Before committing, scan for leaks:
    `git diff --cached | grep -nE "quizSign=|github_pat_|ghp_|sk-ant-|AIza|@[a-z0-9.-]+\.(com|in)"`.
    **Verify:** no output.
