@@ -28,7 +28,9 @@ OUT = os.environ.get("OUT_DIR", HERE)
 
 P = {k: v[0] for k, v in urllib.parse.parse_qs(QUERY).items()}
 GEMINI_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
-GEMINI_MODEL = (os.environ.get("GEMINI_MODEL") or "gemini-flash-latest").strip()
+GEMINI_MODEL = (os.environ.get("GEMINI_MODEL") or "gemini-flash-lite-latest").strip()
+# 17 Dec: gemini-flash-latest gave 503/timeouts; flash-lite-latest read 8/8 slashed-zero digit images exactly
+GEMINI_MODELS = list(dict.fromkeys([GEMINI_MODEL, "gemini-flash-lite-latest", "gemini-flash-latest", "gemini-3.5-flash"]))
 CLAUDE_TOKEN = os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", "").strip()
 CLAUDE_BIN = os.environ.get("CLAUDE_BIN", "claude")
 CLAUDE_MODEL = os.environ.get("CLAUDE_MODEL", "sonnet")
@@ -749,9 +751,12 @@ def gemini_read_digits(images):
                     {"text": DIGITS_PROMPT.format(where="The attached image")},
                     {"inline_data": {"mime_type": "image/png", "data": base64.b64encode(sheet).decode()}}]}],
                 "generationConfig": {"temperature": 0, "responseMimeType": "application/json", "maxOutputTokens": 1024}}
-        for model in dict.fromkeys([GEMINI_MODEL, "gemini-flash-lite-latest"]):  # gemini-2.5-flash gave HTTP 404 on 17 Dec
+        for model in GEMINI_MODELS:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-            code, raw = http_abs("POST", url, body, {"x-goog-api-key": GEMINI_KEY}, timeout=120)
+            try:  # one slow/overloaded model must not stop us trying the next
+                code, raw = http_abs("POST", url, body, {"x-goog-api-key": GEMINI_KEY}, timeout=60)
+            except Exception as e:  # noqa
+                log(f"gemini digits {model} error:", type(e).__name__); continue
             if code != 200:
                 log(f"gemini digits {model} HTTP {code}"); continue
             d = parse_json_safe(raw.decode("utf8", "ignore")) or {}
@@ -998,10 +1003,10 @@ def gemini_extract(dump, shots, partial, assignment_hint):
     body = {"contents": [{"role": "user", "parts": parts}],
             "generationConfig": {"temperature": 0, "responseMimeType": "application/json",
                                  "maxOutputTokens": 2048}}
-    for model in dict.fromkeys([GEMINI_MODEL, "gemini-flash-lite-latest"]):  # gemini-2.5-flash gave HTTP 404 on 17 Dec
+    for model in GEMINI_MODELS:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         try:
-            code, raw = http_abs("POST", url, body, {"x-goog-api-key": GEMINI_KEY}, timeout=120)
+            code, raw = http_abs("POST", url, body, {"x-goog-api-key": GEMINI_KEY}, timeout=60)
         except Exception as e:  # network hiccup — stay quiet, direct parsing already tried
             log("gemini fallback error:", type(e).__name__)
             continue
