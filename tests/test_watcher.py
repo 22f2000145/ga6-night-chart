@@ -61,6 +61,45 @@ def chart_html():
     return CHART_PAGE.format(asg=ASSIGNMENT, bars="".join(bars)).encode()
 
 
+HEX_ASG = "f2e4989b0e2bf2ca18b2ac69"
+# Night-17-Dec shape: a canvas chart, a CONFIDENTIAL watermark (the old ID regex read "ENTIAL" from it),
+# exact values ONLY in the hover tooltip, and decoy numbers in the page code next to the labels.
+CANVAS_PAGE = """<!doctype html><html><body>
+<h2>Night revenue chart</h2><p>CONFIDENTIAL - do not share. Assignment ID: {asg}</p>
+<canvas id="c" width="640" height="300"></canvas>
+<script>
+const labels = {labels};
+const enc = {enc};            /* decoy: encoded, NOT the real values */
+const k = 7919;
+const vals = enc.map(v => v ^ k);
+const cv = document.getElementById('c'), cx = cv.getContext('2d');
+function draw(hover) {{
+  cx.clearRect(0, 0, 640, 300); cx.fillStyle = '#ddd'; cx.font = '40px sans-serif';
+  cx.fillText('CONFIDENTIAL', 150, 150); cx.font = '12px sans-serif';
+  const max = Math.max(...vals);
+  labels.forEach((d, i) => {{
+    const h = vals[i] / max * 220; cx.fillStyle = 'teal'; cx.fillRect(30 + i * 150, 250 - h, 90, h);
+    cx.fillStyle = '#000'; cx.fillText(d, 60 + i * 150, 270);
+  }});
+  if (hover !== null) {{
+    cx.fillStyle = '#333'; cx.fillRect(20 + hover * 150, 20, 140, 40); cx.fillStyle = '#fff';
+    cx.fillText(labels[hover], 26 + hover * 150, 34);
+    cx.fillText('Revenue: $' + vals[hover].toLocaleString('en-US'), 26 + hover * 150, 52);
+  }}
+}}
+draw(null);
+cv.addEventListener('mousemove', e => {{
+  const r = cv.getBoundingClientRect(), i = Math.floor((e.clientX - r.left - 15) / 150);
+  draw(i >= 0 && i < labels.length ? i : null);
+}});
+</script></body></html>"""
+
+
+def canvas_html():
+    return CANVAS_PAGE.format(asg=HEX_ASG, labels=json.dumps(list(TRUTH)),
+                              enc=json.dumps([v ^ 7919 for v in TRUTH.values()])).encode()
+
+
 class State:
     def reset(self):
         self.mode = "idle"            # idle | open | auth
@@ -71,6 +110,8 @@ class State:
         self.primary = None           # status.json served by fake GitHub (for standby)
         self.auth_headers = []        # (path, header) for every request that carried Authorization
         self.score = 0
+        self.page = "svg"             # svg | canvas
+        self.submit_fail = 0          # refuse this many submits with the 17-Dec grader error
 
 
 S = State()
@@ -101,7 +142,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 S.mode = "open"
             return self._send(200, {"active": S.mode == "open", "score": S.score, "history": []})
         if u.path == "/questionData":
-            return self._send(200, chart_html(), "text/html")
+            return self._send(200, canvas_html() if S.page == "canvas" else chart_html(), "text/html")
         if u.path.endswith("/contents/control.json"):
             return self._send(200, S.control) if S.control is not None else self._send(404, {"message": "Not Found"})
         if u.path.endswith("/contents/status.json"):
@@ -113,6 +154,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length", 0)); body = json.loads(self.rfile.read(n) or b"{}")
         if self.path == "/night-chart-submit":
             S.submits.append(body)
+            if S.submit_fail > 0:
+                S.submit_fail -= 1
+                return self._send(400, {"error": 'Invalid redirect value. Use "follow" or "manual".'})
             ok = body.get("quizSign") == D_SIGN and re.match(r"https://github\.com/test/repo/blob/[0-9a-f]{40}/report\.json$", body.get("url", ""))
             S.score = 1 if ok else 0
             return self._send(200, {"correct": 4 if ok else 0, "total": 4, "score": S.score})
@@ -149,7 +193,8 @@ def fresh_repo():
 def env(**kw):
     e = {k: v for k, v in os.environ.items() if not k.startswith(("GA6_", "GH_", "GITHUB_", "CLAUDE", "GEMINI", "STANDBY"))}
     e.update(GA6_QUERY=D_QUERY, GA6_BASE=BASE, GH_API=BASE, GITHUB_REPOSITORY="test/repo", GH_PUSH_TOKEN=D_GH,
-             CHECK_SECONDS="1", POLL_SECONDS="60", SKIP_INSTALL="1", WATCH_HOST="aws", MAX_ATTEMPTS="2")
+             CHECK_SECONDS="1", POLL_SECONDS="60", SKIP_INSTALL="1", WATCH_HOST="aws", MAX_ATTEMPTS="2",
+             SUBMIT_RETRY_SECONDS="0.2", DUMP_DIR=tempfile.mkdtemp(prefix="ga6-dumps-"))
     e.update({k: str(v) for k, v in kw.items()})
     return e
 
@@ -225,6 +270,27 @@ def unit_tests():
     r = m.parse_llm_answer("Sure! " + bad + " done", "test")
     check("U3 LLM answer: bad assignment dropped", r and r["assignment"] is None, r)
     check("U3 LLM answer: only sane D-codes with numbers kept", r and r["values"] == {"D01": 1240, "D05": 1875}, r)
+
+    fa = m.find_assignment
+    check("U5 'CONFIDENTIAL' is never read as an id (17 Dec bug)",
+          fa([], "CONFIDENTIAL - do not share. Revenue by date") is None, fa([], "CONFIDENTIAL - do not share."))
+    check("U5 labelled hex id found after a CONFIDENTIAL watermark",
+          fa([], "CONFIDENTIAL. Assignment ID: " + HEX_ASG + " Revenue") == HEX_ASG)
+    check("U5 hex id without a colon", fa([], "CONFIDENTIAL Assignment " + HEX_ASG) == HEX_ASG)
+    check("U5 lone hex id in tooltip/canvas text", fa([], "CONFIDENTIAL", "D01 " + HEX_ASG + " Revenue") == HEX_ASG)
+    check("U5 short labelled id still works", fa([], "Assignment: A7Q-912") == "A7Q-912")
+    check("U5 JSON key wins", fa([{"assignmentId": HEX_ASG}], "Assignment: A7Q-912") == HEX_ASG)
+    check("U5 a secret is never accepted as the id", fa([], "Assignment: " + D_GH) is None)
+    tv = m.tooltip_values(["D01 Revenue: $43,863", "x || D02 Revenue: $68,561", "D01 D02 D03",
+                           "D01 D02 D03 D04 D03 Revenue: $74,020"])
+    check("U6 tooltip text -> exact values (axis labels before it ignored)",
+          tv == {"D01": 43863, "D02": 68561, "D03": 74020}, tv)
+    sv = m.script_values('const d = {"D01": 43863, "D02": 68561, "D03": 74020};')
+    check("U6 page-code key/value pairs", sv == {"D01": 43863, "D02": 68561, "D03": 74020}, sv)
+    sv = m.script_values('labels: ["D01","D02","D03"], datasets: [{data: [43863, 68561, 74020]}]')
+    check("U6 page-code parallel arrays", sv == {"D01": 43863, "D02": 68561, "D03": 74020}, sv)
+    sv = m.script_values('[{date: "D01", revenue: 43863}, {date: "D02", revenue: 68561}]')
+    check("U6 page-code object list", sv == {"D01": 43863, "D02": 68561}, sv)
 
     captured = {}
 
@@ -309,6 +375,22 @@ def e2e_tests():
     check("E5 backup takes over when AWS goes quiet", wait_for(lambda: S.status_hits > 0, 10), S.status_hits)
     check("E5 takeover event published", wait_for(lambda: "takeover" in kinds(work), 5), kinds(work))
     p.kill(); histories.append(everything_published(d) + p.communicate()[0])
+
+    # E7 the 17-Dec night: canvas chart + CONFIDENTIAL + grader refusing 10 submits (more than MAX_ATTEMPTS=2 x 2)
+    S.reset(); S.open_after = 2; S.page = "canvas"; S.submit_fail = 10
+    d, work = fresh_repo(); p = start(work, POLL_SECONDS=150)
+    try:
+        out, _ = p.communicate(timeout=200)
+    except subprocess.TimeoutExpired:
+        p.kill(); out = p.communicate()[0]
+    rep = json.load(open(os.path.join(work, "report.json"))) if os.path.exists(os.path.join(work, "report.json")) else {}
+    check("E7 exact values read from the canvas tooltip (decoy page code ignored)", rep.get("values") == TRUTH, rep)
+    check("E7 assignment is the hex id, not 'ENTIAL'", rep.get("assignment") == HEX_ASG, rep)
+    check("E7 kept re-submitting past the attempt cap until the grader accepted",
+          p.returncode == 0 and S.score == 1 and len(S.submits) == 11, (p.returncode, S.score, len(S.submits), out[-600:]))
+    check("E7 page dump saved locally, not committed", "saved page dump" in out and
+          not any(f.endswith(".png") for f in os.listdir(work)), out[-300:])
+    histories.append(everything_published(d) + out)
 
     # "::add-mask::<value>" is GitHub Actions' own masking command (consumed by the runner, never shown)
     allpub = "\n".join(l for l in "\n".join(histories).splitlines() if not l.startswith("::add-mask::"))

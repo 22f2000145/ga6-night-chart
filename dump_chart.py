@@ -238,9 +238,39 @@ def status():
 
 
 # ---------------------------------------------------------------- extraction
+# Runs before the page's own scripts: records every text drawn on a <canvas> (axis labels, value
+# labels, hover tooltips) and every JSON string the page parses, so values reach us even when the
+# chart library is bundled (no window.Chart) or the data is fetched/decoded in page code.
+INIT_JS = r"""
+(() => {
+  const G = window.__ga6 = {fill: [], parsed: [], mark: 0, base: null};
+  const rec = t => { try { if (G.fill.length < 300000) G.fill.push(String(t)); } catch (e) {} };
+  for (const P of [window.CanvasRenderingContext2D, window.OffscreenCanvasRenderingContext2D]) {
+    if (!P) continue;
+    for (const fn of ['fillText', 'strokeText']) {
+      const orig = P.prototype[fn];
+      P.prototype[fn] = function (t, ...r) { rec(t); return orig.call(this, t, ...r); };
+    }
+  }
+  const jp = JSON.parse;
+  JSON.parse = function (s, ...r) {
+    try { if (typeof s === 'string' && /D\d{1,3}/.test(s) && G.parsed.length < 50) G.parsed.push(s.slice(0, 400000)); } catch (e) {}
+    return jp.call(this, s, ...r);
+  };
+  // texts drawn since the last call, minus the static chart (keeps date codes): the hover tooltip
+  window.__ga6_new = () => {
+    const n = G.fill.slice(G.mark); G.mark = G.fill.length;
+    const b = G.base || new Set();
+    return n.filter(t => /^\s*D\d{1,3}\s*$/.test(t) || !b.has(t)).join(' ').slice(0, 300);
+  };
+})();
+"""
+
 JS_DUMP = r"""
 () => {
   const out = {title: document.title, text: document.body.innerText.slice(0, 20000), libs: {}, nodes: []};
+  try { out.scripts = [...document.scripts].filter(s => !s.src).map(s => s.textContent).join('\n;\n').slice(0, 600000); } catch (e) {}
+  try { const G = window.__ga6 || {fill: [], parsed: []}; out.canvas_text = G.fill.slice(0, 3000); out.parsed = G.parsed; } catch (e) {}
   try { if (window.Chart && Chart.instances) out.libs.chartjs = Object.values(Chart.instances).map(c => ({type: c.config.type, labels: c.data.labels, datasets: c.data.datasets.map(d => ({label: d.label, data: d.data}))})); } catch (e) {}
   try { const l = []; document.querySelectorAll('.js-plotly-plot').forEach(el => l.push((el.data||[]).map(({x,y,name,text,customdata}) => ({x,y,name,text,customdata})))); if (l.length) out.libs.plotly = l; } catch (e) {}
   try { if (window.echarts) out.libs.echarts = [...document.querySelectorAll('div')].map(d => echarts.getInstanceByDom(d)).filter(Boolean).map(c => c.getOption()); } catch (e) {}
@@ -273,9 +303,15 @@ JS_TARGETS = r"""
 """
 
 JS_TIP = r"""
-() => [...document.querySelectorAll('[role=tooltip], [class*=tooltip i], [class*=Tooltip], .tippy-box, .hovertext')]
-  .filter(e => e.offsetParent !== null || e.getBBox).map(e => (e.innerText || e.textContent || '').trim()).filter(Boolean).join(' | ').slice(0, 300)
+() => {
+  const dom = [...document.querySelectorAll('[role=tooltip], [class*=tooltip i], [class*=Tooltip], .tippy-box, .hovertext')]
+    .filter(e => e.offsetParent !== null || e.getBBox).map(e => (e.innerText || e.textContent || '').trim()).filter(Boolean).join(' | ').slice(0, 300);
+  const cv = window.__ga6_new ? window.__ga6_new() : '';
+  return [dom, cv].filter(Boolean).join(' || ');
+}
 """
+
+JS_BASE = "() => { if (window.__ga6) { window.__ga6.base = new Set(window.__ga6.fill); window.__ga6.mark = window.__ga6.fill.length; } }"
 
 
 def ensure_playwright():
@@ -309,13 +345,19 @@ def browser_dump():
                 pass
 
         pg.on("response", on_resp)
+        pg.add_init_script(INIT_JS)
         pg.goto(f"{BASE}/questionData?{QUERY}", wait_until="networkidle", timeout=60_000)
         pg.wait_for_timeout(2500)
         dump["page"] = pg.evaluate(JS_DUMP)
         try:
+            dump["html"] = pg.content()[:2_000_000]
+        except Exception:
+            dump["html"] = ""
+        try:
             shots.append(pg.screenshot(full_page=True, type="png"))
         except Exception:
             pass
+        pg.evaluate(JS_BASE)
         tg = pg.evaluate(JS_TARGETS)
         seen = set()
         for x, y in tg["t"]:
@@ -325,7 +367,7 @@ def browser_dump():
             if tip and tip not in seen:
                 seen.add(tip); dump["tooltips"].append(tip)
         for (l, t, w, h) in tg["c"]:
-            for fy in (0.3, 0.6, 0.85):
+            for fy in (0.3, 0.6, 0.85, 0.95):
                 for i in range(0, 121):
                     pg.mouse.move(l + w * (i / 120), t + h * fy)
                     pg.wait_for_timeout(40)
@@ -420,6 +462,48 @@ def text_values(strings):
     return vals
 
 
+# tooltip text such as "D01 Revenue: $43,863" (letters allowed between code and number, digits not)
+TIP_PAIR = re.compile(r"\b(D\d{1,3})\b[^\d]{0,40}?(?<![A-Za-z0-9])([$₹€£]?\s*-?\d[\d,]*(?:\.\d+)?)")
+
+
+def tooltip_values(tips):
+    vals = {}
+    for s in tips:
+        for part in re.split(r"\|\|?", s):
+            m = TIP_PAIR.search(part)
+            if m and num(m.group(2)) is not None:
+                vals.setdefault(m.group(1), num(m.group(2)))
+    return vals
+
+
+# inline page code: {"D01": 43863}, ["D01", 43863], {date: "D01", revenue: 43863},
+# or labels: ["D01", ...] followed by data: [43863, ...]
+SCRIPT_KV = re.compile(r"[\"'](D\d{1,3})[\"']\s*[,:]\s*(-?\d+(?:\.\d+)?)\b")
+SCRIPT_OBJ = re.compile(r"[\"'](D\d{1,3})[\"'][^{}\[\]]{0,80}?\b(?:revenue|value|sales|amount|total|usd|y)\b[\"']?\s*:\s*"
+                        r"(-?\d+(?:\.\d+)?)", re.I)
+SCRIPT_LABELS = re.compile(r"\[\s*[\"']D\d{1,3}[\"'](?:\s*,\s*[\"']D\d{1,3}[\"'])+\s*,?\s*\]")
+SCRIPT_NUMS = re.compile(r"\[\s*-?\d+(?:\.\d+)?(?:\s*,\s*-?\d+(?:\.\d+)?)+\s*,?\s*\]")
+
+
+def script_values(src):
+    best = {}
+    for rx in (SCRIPT_KV, SCRIPT_OBJ):
+        vals = {}
+        for code, n in rx.findall(src or ""):
+            vals.setdefault(code, float(n))
+        if len(vals) > len(best):
+            best = vals
+    for m in SCRIPT_LABELS.finditer(src or ""):
+        codes = re.findall(r"D\d{1,3}", m.group(0))
+        for n in SCRIPT_NUMS.finditer(src, m.end(), min(len(src), m.end() + 4000)):
+            nums = [float(x) for x in re.findall(r"-?\d+(?:\.\d+)?", n.group(0))]
+            if len(nums) == len(codes):
+                if len(codes) > len(best):
+                    best = dict(zip(codes, nums))
+                break
+    return best
+
+
 def collect_strings(objs, extra):
     out = list(extra)
     for root in objs:
@@ -429,15 +513,40 @@ def collect_strings(objs, extra):
     return out
 
 
-def find_assignment(objs, text):
+HEX_ID = re.compile(r"(?<![0-9a-fA-F])[0-9a-f]{24}(?![0-9a-fA-F])")
+# "Assignment: X", "Assignment ID #X", "Chart ID: X" — whole words only, so "CONFIDENTIAL" never matches
+LABELED_ID = re.compile(r"\b(?:assignment|chart|report)\s*(?:id\b)?\s*[:#=]\s*[\"'`]?([A-Za-z0-9][A-Za-z0-9_-]{3,40})", re.I)
+LABELED_HEX = re.compile(r"\b(?:assignment|chart|report)(?:\s*id)?\b[\s:#=\"'`-]{0,6}([0-9a-f]{24})(?![0-9a-fA-F])", re.I)
+NOT_IDS = {"none", "null", "undefined", "pending", "unknown", "night", "revenue"}
+
+
+def plausible_id(v):
+    return (isinstance(v, str) and re.fullmatch(r"[A-Za-z0-9_-]{4,40}", v) and v.lower() not in NOT_IDS
+            and any(c.isdigit() for c in v) and not leaks(v))
+
+
+def find_assignment(objs, text, extra_text=""):
+    """Assignment id, most reliable source first. Real ids so far are 24 hex characters."""
     for root in objs:
         for o in walk(root):
             if isinstance(o, dict):
                 for k, v in o.items():
-                    if re.fullmatch(r"assignment(_?id)?", str(k), re.I) and isinstance(v, str) and v:
+                    if re.fullmatch(r"assignment(_?id)?|assignmentId", str(k), re.I) and plausible_id(v):
                         return v
-    m = re.search(r"(?:assignment|ID)\s*(?:id)?\s*[:#]?\s*([A-Za-z0-9][A-Za-z0-9_-]{3,40})", text, re.I)
-    return m.group(1) if m else None
+    for src in (text, extra_text):
+        # a hex id next to its label, then a labelled id of any shape, then a lone hex id
+        for m in LABELED_HEX.finditer(src or ""):
+            if plausible_id(m.group(1)):
+                return m.group(1)
+    for src in (text, extra_text):
+        for m in LABELED_ID.finditer(src or ""):
+            if plausible_id(m.group(1)):
+                return m.group(1)
+    for src in (text, extra_text):
+        ids = [h for h in dict.fromkeys(HEX_ID.findall(src or "")) if plausible_id(h)]
+        if len(ids) == 1:
+            return ids[0]
+    return None
 
 
 def parse_json_safe(s):
@@ -456,7 +565,8 @@ def llm_prompt(dump, partial, assignment_hint, image_note):
         '{"assignment":"<assignment id if visible, else null>","values":{"D01":123,"D02":456}}\n'
         "Rules: values are whole-dollar amounts exactly as displayed (strip $ and commas); "
         "include EVERY date code you can determine, in any order; do not invent dates or numbers; "
-        "no prose, no markdown fences.\n"
+        "the assignment id is usually a 24-character lowercase hex string such as 0123456789abcdef01234567 "
+        "(never a fragment of an ordinary word); no prose, no markdown fences.\n"
         f"{image_note}\n"
         f"Assignment hint: {assignment_hint!r}\n"
         f"Partial extraction so far: {json.dumps(partial)[:1500]}\n"
@@ -480,7 +590,7 @@ def parse_llm_answer(txt, who):
         log(f"{who} fallback: no usable values")
         return None
     asg = obj.get("assignment") if isinstance(obj.get("assignment"), str) else None
-    if asg and not re.fullmatch(r"[A-Za-z0-9_-]{3,40}", asg):
+    if asg and not plausible_id(asg):
         asg = None  # only plain ids reach the public report
     log(f"{who} fallback: {len(vals)} dates")
     return {"assignment": asg, "values": vals}
@@ -585,6 +695,7 @@ def gemini_extract(dump, shots, partial, assignment_hint):
             log("gemini fallback: no usable values")
             continue
         asg = obj.get("assignment") if isinstance(obj.get("assignment"), str) else None
+        asg = asg if plausible_id(asg) else None
         log(f"gemini fallback ({d.get('modelVersion', model)}): {len(vals)} dates")
         return {"assignment": asg, "values": vals}
     return None
@@ -601,28 +712,63 @@ def expected_codes(objs):
     return best
 
 
+DUMP_DIR = os.environ.get("DUMP_DIR", os.path.expanduser("~/ga6-dumps"))
+
+
+def save_dump(code, body, dump, shots):
+    """Keep the raw chart page on THIS machine (never in the public repo) so a failed night can be studied.
+
+    Skipped on GitHub Actions (the runner is thrown away) and in DRY_RUN. Keeps the newest 40 files."""
+    if HOST == "actions" or DRY:
+        return
+    try:
+        os.makedirs(DUMP_DIR, mode=0o700, exist_ok=True)
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        with open(os.path.join(DUMP_DIR, f"{stamp}.json"), "w") as f:
+            json.dump({"questionData_http": code, "questionData": body.decode("utf8", "ignore")[:2_000_000],
+                       **dump}, f)
+        if shots:
+            with open(os.path.join(DUMP_DIR, f"{stamp}.png"), "wb") as f:
+                f.write(shots[0])
+        files = sorted(os.listdir(DUMP_DIR))
+        for old in files[:-40]:
+            os.remove(os.path.join(DUMP_DIR, old))
+        log(f"saved page dump {stamp} on this server")
+    except Exception as e:  # noqa
+        log("dump save failed:", type(e).__name__)
+
+
 def extract():
     # 1) questionData may itself be JSON
     code, ct, body = http("GET", "/questionData?" + QUERY)
     raw = parse_json_safe(body.decode("utf8", "ignore")) if code == 200 else None
     dump, shots = browser_dump()
+    save_dump(code, body, dump, shots)
+    page = dump["page"]
     objs = [raw] if raw is not None else []
-    objs += [dump["page"].get("libs", {}), dump["page"].get("nodes", [])]
-    for r in dump["responses"]:
-        j = parse_json_safe(r["body"])
+    objs += [page.get("libs", {}), page.get("nodes", [])]
+    for s in [r["body"] for r in dump["responses"]] + list(page.get("parsed") or []):
+        j = parse_json_safe(s)
         if j is not None:
             objs.append(j)
-    text = dump["page"].get("text", "") + " " + " ".join(dump["tooltips"])
-    values = direct_values(objs)
-    if len(values) < 3:
-        tv = text_values(collect_strings(objs, [text]))
-        if len(tv) > len(values):
-            values = tv
-    assignment = find_assignment(objs, dump["page"].get("text", ""))
-    expected = expected_codes(objs)
+    text = page.get("text", "") + " " + " ".join(dump["tooltips"])
+    scripts = page.get("scripts", "") or ""
+    if raw is None:  # questionData was HTML: its inline scripts may carry the data
+        scripts += "\n" + body.decode("utf8", "ignore")
+    # every source, most trustworthy first; take the one that covers the most date codes
+    # rendered tooltips rank above page code: code can hold encoded/decoy numbers, the screen cannot
+    candidates = [("data", direct_values(objs)), ("tooltip", tooltip_values(dump["tooltips"])),
+                  ("script", script_values(scripts)),
+                  ("text", text_values(collect_strings(objs, [text] + list(page.get("canvas_text") or []))))]
+    src, values = max(candidates, key=lambda c: len(c[1]))  # max keeps the first of equals
+    log("direct extraction: " + ", ".join(f"{n}={len(v)}" for n, v in candidates) + f" -> {src}")
+    assignment = find_assignment(objs, page.get("text", ""),
+                                 " ".join(dump["tooltips"]) + " " + " ".join(page.get("canvas_text") or []) + " " + scripts)
+    expected = expected_codes(objs) | set(re.findall(r"\bD\d{2}\b", " ".join(page.get("canvas_text") or [])))
     # Ask the LLM whenever we may be missing dates, not just when we found almost none:
     # a partial answer that repeats every attempt is worse than a filled-in one.
-    need_llm = len(values) < 3 or not assignment or (expected and len(values) < len(expected))
+    need_llm = (len(values) < 3 or not assignment or not HEX_ID.fullmatch(assignment)
+                or (expected and len(values) < len(expected)))
     if need_llm:
         log(f"extraction incomplete (assignment={assignment!r}, "
             f"{len(values)}/{len(expected) if expected else '?'} dates); trying LLM fallback")
@@ -632,8 +778,9 @@ def extract():
             merged.update(values)  # direct parsing wins on conflicts
             if len(merged) >= len(values):
                 values = merged
-            if not assignment and llm.get("assignment"):
-                assignment = llm["assignment"]
+            la = llm.get("assignment")
+            if la and (not assignment or (HEX_ID.fullmatch(la) and not HEX_ID.fullmatch(assignment))):
+                assignment = la
             log(f"after fallback: {len(values)} dates")
     if not values or not assignment:
         raise RuntimeError(f"could not extract assignment/values (assignment={assignment!r}, dates={len(values)})")
@@ -671,16 +818,38 @@ def publish(result):
     return f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/blob/{sha}/report.json"
 
 
-def submit(url):
-    for _ in range(6):  # allow GitHub a moment to serve the new commit
-        code, _, body = http("POST", "/night-chart-submit",
-                             {"email": P["email"], "quizSign": P["quizSign"], "url": url}, timeout=60)
+SUBMIT_RETRY_SECONDS = float(os.environ.get("SUBMIT_RETRY_SECONDS", "10"))
+
+
+def submit(url, tries=6):
+    if not url:
+        return None
+    for _ in range(tries):  # allow GitHub a moment to serve the new commit
+        try:
+            code, _, body = http("POST", "/night-chart-submit",
+                                 {"email": P["email"], "quizSign": P["quizSign"], "url": url}, timeout=60)
+        except Exception as e:  # network hiccup: count it as a failed try
+            log("submit error:", type(e).__name__)
+            time.sleep(SUBMIT_RETRY_SECONDS); continue
         j = parse_json_safe(body.decode("utf8", "ignore")) or {}
         if code == 200:
             return j
         log("submit HTTP", code, j.get("error", ""))
-        time.sleep(10)
+        time.sleep(SUBMIT_RETRY_SECONDS)
     return None
+
+
+def graded(res, result):
+    """Log a grader reply. True when the full mark is in (the watcher should stop)."""
+    n = len((result or {}).get("values", {}))
+    log(f"graded: {res.get('correct')}/{res.get('total')} exact, best mark {res.get('score')}")
+    lvl = "success" if res.get("score", 0) >= 1 else "warn"
+    notify("graded", f"Submitted {n} dates: {res.get('correct')}/{res.get('total')} exact, best mark {res.get('score')}", lvl)
+    if res.get("score", 0) >= 1:
+        write_status(False, res.get("score", 0), "done")
+        notify("done", "Full mark recorded (score 1). Watcher stopped.", "success")
+        return True
+    return False
 
 
 def primary_alive():
@@ -717,6 +886,7 @@ def main():
         notify("started", f"Watcher started on {HOST}: checking every {CHECK_INTERVAL}s", "info")
     n = 0
     fails = 0
+    pending, pending_tries = None, 0  # published permalink the grader has not accepted yet
     standing_by = None
     paused = None
     while time.time() < end:
@@ -779,6 +949,10 @@ def main():
             notify("done", "Full mark recorded (score 1). Watcher stopped.", "success")
             return
         if not s.get("active"):
+            if attempts or pending:
+                # the window closed: the next window is a new chart, so start fresh
+                log(f"chart window closed after {attempts} attempt(s); resetting for the next window")
+                attempts, pending, pending_tries, last, url = 0, None, 0, None, None
             log("no chart open")
             write_status(False, s.get("score", 0), "no chart open")
             if n % 15 == 0:  # ~every 7-8 min
@@ -788,6 +962,25 @@ def main():
         log(f"chart is OPEN (best so far {s.get('score')}, attempt {attempts + 1}/{MAX_ATTEMPTS})")
         if attempts == 0:
             notify("chart_open", f"Chart is OPEN — {HOST} watcher is extracting and submitting now", "success")
+        if pending and attempts >= 1:
+            # The report is already published; only the grader call failed (e.g. a grader-side HTTP 4xx/5xx).
+            # Keep re-submitting the same permalink every cycle while the chart is open, without spending
+            # extraction attempts. Every 5th cycle re-extracts instead, in case the page changed.
+            pending_tries += 1
+            if pending_tries % 5 != 0 or attempts >= MAX_ATTEMPTS:
+                if read_control().get("paused"):
+                    log("kill switch ON - not submitting")
+                else:
+                    log(f"re-submitting published report (retry {pending_tries})")
+                    res = submit(pending, tries=2)
+                    if res:
+                        pending = None
+                        if graded(res, last):
+                            return
+                    else:
+                        notify("submit_error", f"Grader still refusing the submission (retry {pending_tries}); "
+                               "will keep trying while the chart is open", "error", every=900)
+                time.sleep(CHECK_INTERVAL); continue
         if attempts < MAX_ATTEMPTS:
             attempts += 1
             try:
@@ -800,16 +993,13 @@ def main():
                     log("kill switch ON - not submitting"); continue
                 res = submit(url)
                 if res:
-                    log(f"graded: {res.get('correct')}/{res.get('total')} exact, best mark {res.get('score')}")
-                    lvl = "success" if res.get("score", 0) >= 1 else "warn"
-                    notify("graded", f"Submitted {len(result['values'])} dates: {res.get('correct')}/{res.get('total')} "
-                           f"exact, best mark {res.get('score')}", lvl)
-                    if res.get("score", 0) >= 1:
-                        write_status(False, res.get("score", 0), "done")
-                        notify("done", "Full mark recorded (score 1). Watcher stopped.", "success")
+                    pending = None
+                    if graded(res, result):
                         return
                 else:
-                    notify("submit_error", f"Submission to the grader failed (attempt {attempts}/{MAX_ATTEMPTS})", "error")
+                    pending = url
+                    notify("submit_error", f"Submission to the grader failed (attempt {attempts}/{MAX_ATTEMPTS}); "
+                           "will keep re-submitting while the chart is open", "error")
             except Exception as e:  # noqa
                 log("attempt failed:", type(e).__name__, str(e)[:200])
                 notify("attempt_failed", f"Attempt {attempts}/{MAX_ATTEMPTS} failed: {type(e).__name__}: {str(e)[:120]}",
