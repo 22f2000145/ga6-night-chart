@@ -152,35 +152,11 @@
   "text": "All 8 attempts used while the chart was open; still watching"
  },
  {
-  "id": "1797463267303-actions",
-  "t": "2026-12-16T23:21:07Z",
+  "id": "1797480273853-actions",
+  "t": "2026-12-17T04:04:33Z",
   "host": "actions",
-  "level": "error",
-  "kind": "attempt_cap",
-  "text": "All 8 attempts used while the chart was open; still watching"
- },
- {
-  "id": "1797466870647-actions",
-  "t": "2026-12-17T00:21:10Z",
-  "host": "actions",
-  "level": "error",
-  "kind": "attempt_cap",
-  "text": "All 8 attempts used while the chart was open; still watching"
- },
- {
-  "id": "1797469659219-actions",
-  "t": "2026-12-17T01:07:39Z",
-  "host": "actions",
-  "level": "error",
-  "kind": "status_error",
-  "text": "3 status checks in a row failed (RuntimeError: status HTTP 500)"
- },
- {
-  "id": "1797469905415-actions",
-  "t": "2026-12-17T01:11:45Z",
-  "host": "actions",
-  "level": "info",
-  "kind": "status_ok",
-  "text": "GA6 status checks are working again"
+  "level": "warn",
+  "kind": "takeover",
+  "text": "AWS watcher went quiet \u2014 GitHub Actions backup is now checking every 30s"
  }
 ]
