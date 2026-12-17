@@ -41,10 +41,20 @@ jobs:
           python -m pip install -q playwright pillow
           python -m playwright install --with-deps chromium
           sudo apt-get install -y -qq tesseract-ocr >/dev/null   # reads the digit-image values
+      # Claude Code CLI: the primary reader of the chart's digit images (subscription token, same as the AWS server)
+      - name: Install Claude Code CLI
+        run: npm install -g --silent @anthropic-ai/claude-code && claude --version
+      - name: Check the Claude login works (does not stop the watcher if it fails)
+        continue-on-error: true
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: cd "$(mktemp -d)" && timeout 120 claude -p "Reply with exactly: CLAUDE-OK" --output-format text
       - name: Poll GA6 every 30s and complete the chart task when it opens
         env:
           GA6_QUERY: ${{ secrets.GA6_QUERY }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          CLAUDE_BIN: claude
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}   # second choice only
           GITHUB_REPOSITORY: ${{ github.repository }}
           POLL_SECONDS: ${{ github.event.inputs.poll_seconds || '21000' }}
           CHECK_SECONDS: "30"

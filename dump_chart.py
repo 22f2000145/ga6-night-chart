@@ -749,7 +749,7 @@ def gemini_read_digits(images):
                     {"text": DIGITS_PROMPT.format(where="The attached image")},
                     {"inline_data": {"mime_type": "image/png", "data": base64.b64encode(sheet).decode()}}]}],
                 "generationConfig": {"temperature": 0, "responseMimeType": "application/json", "maxOutputTokens": 1024}}
-        for model in dict.fromkeys([GEMINI_MODEL, "gemini-2.5-flash"]):
+        for model in dict.fromkeys([GEMINI_MODEL, "gemini-flash-lite-latest"]):  # gemini-2.5-flash gave HTTP 404 on 17 Dec
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
             code, raw = http_abs("POST", url, body, {"x-goog-api-key": GEMINI_KEY}, timeout=120)
             if code != 200:
@@ -998,7 +998,7 @@ def gemini_extract(dump, shots, partial, assignment_hint):
     body = {"contents": [{"role": "user", "parts": parts}],
             "generationConfig": {"temperature": 0, "responseMimeType": "application/json",
                                  "maxOutputTokens": 2048}}
-    for model in dict.fromkeys([GEMINI_MODEL, "gemini-2.5-flash"]):
+    for model in dict.fromkeys([GEMINI_MODEL, "gemini-flash-lite-latest"]):  # gemini-2.5-flash gave HTTP 404 on 17 Dec
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         try:
             code, raw = http_abs("POST", url, body, {"x-goog-api-key": GEMINI_KEY}, timeout=120)
