@@ -144,9 +144,9 @@
   "text": "3 status checks in a row failed (RuntimeError: status HTTP 500)"
  },
  {
-  "id": "1797469883733-actions",
-  "t": "2026-12-17T01:11:23Z",
-  "host": "actions",
+  "id": "1797469886089-aws",
+  "t": "2026-12-17T01:11:26Z",
+  "host": "aws",
   "level": "info",
   "kind": "status_ok",
   "text": "GA6 status checks are working again"
