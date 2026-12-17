@@ -311,6 +311,31 @@ JS_TIP = r"""
 }
 """
 
+# What the page shows after a date is selected: readout/tooltip text plus any image in it (as data: URLs).
+# The 17-Dec "Revenue Observatory" draws the exact value as a small digit PNG inside #tooltip.
+JS_READOUT = r"""
+async () => {
+  const toData = async src => {
+    if (!src) return null;
+    if (src.startsWith('data:')) return src;
+    try {
+      const b = await (await fetch(src)).blob();
+      return await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(b); });
+    } catch (e) { return null; }
+  };
+  const els = [...document.querySelectorAll('#tooltip, [id*=tooltip i], [class*=tooltip i], [role=tooltip], #readout, ' +
+                                           '[id*=readout i], [class*=readout i], [aria-live]')]
+    .filter(e => e.offsetParent !== null || getComputedStyle(e).display !== 'none');
+  const text = els.map(e => (e.innerText || e.textContent || '').trim()).filter(Boolean).join(' | ').slice(0, 400);
+  const imgs = [];
+  for (const e of els) for (const im of e.querySelectorAll('img')) {
+    const d = await toData(im.currentSrc || im.src);
+    if (d && !imgs.includes(d)) imgs.push(d);
+  }
+  return {text, imgs: imgs.slice(0, 3), sel: els.length ? (els[0].id ? '#' + els[0].id : null) : null};
+}
+"""
+
 JS_BASE = "() => { if (window.__ga6) { window.__ga6.base = new Set(window.__ga6.fill); window.__ga6.mark = window.__ga6.fill.length; } }"
 
 
@@ -374,8 +399,47 @@ def browser_dump():
                     tip = pg.evaluate(JS_TIP)
                     if tip and tip not in seen:
                         seen.add(tip); dump["tooltips"].append(tip)
+        dump["readouts"] = click_dates(pg)
         b.close()
     return dump, shots
+
+
+def click_dates(pg):
+    """Select every date control (D01, D02, ...) and record what the readout/tooltip shows. Never raises."""
+    out, done = [], set()
+    try:
+        ctl = pg.locator("button, [role=button], [role=tab], [data-date], [data-code]")
+        for i in range(min(ctl.count(), 120)):
+            el = ctl.nth(i)
+            try:
+                label = ((el.inner_text(timeout=500) or "").strip() or el.get_attribute("aria-label") or
+                         el.get_attribute("data-date") or el.get_attribute("data-code") or "").strip()
+            except Exception:
+                continue
+            if not CODE.match(label) or label in done:
+                continue
+            done.add(label)
+            try:
+                el.scroll_into_view_if_needed(timeout=1500)
+                el.click(timeout=2000)
+            except Exception:
+                try:
+                    el.dispatch_event("click")
+                except Exception:
+                    continue
+            pg.wait_for_timeout(300)
+            info = pg.evaluate(JS_READOUT)
+            if not info["imgs"] and info.get("sel"):
+                try:  # a readout drawn some other way: keep a picture of it
+                    png = pg.locator(info["sel"]).first.screenshot(timeout=2000)
+                    info["imgs"] = ["data:image/png;base64," + base64.b64encode(png).decode()]
+                    info["shot"] = True
+                except Exception:
+                    pass
+            out.append({"code": label, "text": info["text"], "imgs": info["imgs"], "shot": bool(info.get("shot"))})
+    except Exception as e:  # noqa
+        log("date clicking failed:", type(e).__name__, str(e)[:120])
+    return out
 
 
 CODE = re.compile(r"^D\d{1,3}$")
@@ -404,7 +468,9 @@ def walk(o):
 
 
 GEOMETRY = {"x", "y", "cx", "cy", "r", "width", "height", "x1", "x2", "y1", "y2", "dx", "dy", "rx", "ry",
-            "tag", "class", "id", "transform", "opacity", "stroke-width", "font-size"}
+            "tag", "class", "id", "transform", "opacity", "stroke-width", "font-size",
+            # coarse position fields of the Revenue Observatory points: never a dollar value
+            "bucket", "band", "bin", "index", "idx", "i", "n", "rank", "order", "level", "step", "row", "col", "tier"}
 
 
 def direct_values(objs):
@@ -502,6 +568,272 @@ def script_values(src):
                     best = dict(zip(codes, nums))
                 break
     return best
+
+
+# ---------------------------------------------------------------- digit images ("Revenue Observatory")
+# The exact value of each date is a small PNG of digits (tooltip / readout, also embedded in the page's
+# points data next to a coarse "bucket" = value / 5000). We read every image twice (tesseract + Claude),
+# reconcile the readings digit-shape by digit-shape across all images, and check each value against its bucket.
+B64_PNG = re.compile(r"(?:data:image/(?:png|webp|gif|jpeg);base64,)?((?:iVBORw0KGgo|UklGR|R0lGOD|/9j/)[A-Za-z0-9+/=]{40,})")
+CURRENCY_NUM = re.compile(r"(?:USD|US\$|\$|₹|€|£|INR|EUR)\s*(-?\d[\d,]*(?:\.\d+)?)|(-?\d[\d,]*(?:\.\d+)?)\s*(?:USD|dollars)", re.I)
+BUCKET_SIZE = float(os.environ.get("BUCKET_SIZE", "5000"))
+
+
+def png_bytes(s):
+    if isinstance(s, (bytes, bytearray)):
+        return bytes(s)
+    m = B64_PNG.search(s or "")
+    if not m:
+        return None
+    try:
+        return base64.b64decode(m.group(1) + "=" * (-len(m.group(1)) % 4))
+    except Exception:
+        return None
+
+
+def readout_values(readouts):
+    """Exact values printed as text in the readout after clicking a date ("D04 · USD 32770")."""
+    vals = {}
+    for r in readouts or []:
+        t = re.sub(r"\b[0-9a-f]{24}\b", " ", r.get("text") or "")  # never read digits out of an id
+        m = CURRENCY_NUM.search(t)
+        if m:
+            v = num(m.group(1) or m.group(2))
+            if v is not None:
+                vals.setdefault(r["code"], v)
+    return vals
+
+
+def embedded_points(objs, scripts):
+    """{code: {"img": png bytes or None, "bucket": number or None}} from the page's own point data."""
+    pts = {}
+
+    def add(code, img, bucket):
+        p = pts.setdefault(code, {"img": None, "bucket": None})
+        p["img"] = p["img"] or img
+        p["bucket"] = p["bucket"] if p["bucket"] is not None else bucket
+
+    for root in objs:
+        for o in walk(root):
+            if isinstance(o, dict):
+                codes = [v for v in o.values() if isinstance(v, str) and CODE.match(v)]
+                if len(codes) != 1:
+                    continue
+                img = next((png_bytes(v) for v in o.values() if isinstance(v, str) and B64_PNG.search(v)), None)
+                bk = next((num(v) for k, v in o.items() if re.search(r"bucket|band|bin", str(k), re.I) and num(v) is not None), None)
+                if img or bk is not None:
+                    add(codes[0], img, bk)
+    for blk in re.finditer(r"\{[^{}]{0,300000}?\}", scripts or ""):
+        b = blk.group(0)
+        codes = set(re.findall(r"[\"'`](D\d{1,3})[\"'`]", b))
+        if len(codes) != 1:
+            continue
+        m = B64_PNG.search(b)
+        bk = re.search(r"\b(?:bucket|band|bin)\w*[\"']?\s*:\s*(-?\d+(?:\.\d+)?)", b, re.I)
+        if m or bk:
+            add(codes.pop(), png_bytes(m.group(0)) if m else None, float(bk.group(1)) if bk else None)
+    return pts
+
+
+def bucket_ok(value, bucket):
+    if bucket is None or value is None:
+        return True
+    return abs(value - bucket * BUCKET_SIZE) <= BUCKET_SIZE / 2 + 1
+
+
+def _ink(png):
+    """Binary ink matrix (list of rows of 0/1) of a digit image, or None."""
+    try:
+        from PIL import Image
+        import io
+        im = Image.open(io.BytesIO(png)).convert("RGBA")
+        bg = Image.new("RGBA", im.size, (255, 255, 255, 255))
+        g = Image.alpha_composite(bg, im).convert("L")
+        w, h = g.size
+        px = g.load()
+        lo, hi = min(g.getdata()), max(g.getdata())
+        cut = (lo + hi) / 2
+        dark_ink = sum(1 for v in g.getdata() if v < cut) < w * h / 2  # ink is the minority colour
+        return [[1 if ((px[x, y] < cut) == dark_ink) else 0 for x in range(w)] for y in range(h)]
+    except Exception:
+        return None
+
+
+def glyphs(png):
+    """Split a digit image into glyph keys (left to right) by empty columns."""
+    m = _ink(png)
+    if not m:
+        return []
+    h, w = len(m), len(m[0])
+    cols = [any(m[y][x] for y in range(h)) for x in range(w)]
+    out, x = [], 0
+    while x < w:
+        if not cols[x]:
+            x += 1; continue
+        x0 = x
+        while x < w and cols[x]:
+            x += 1
+        rows = [y for y in range(h) if any(m[y][x0:x])]
+        out.append("/".join("".join(map(str, m[y][x0:x])) for y in range(rows[0], rows[-1] + 1)))
+    return out
+
+
+def tesseract_read(png):
+    """Digits in the image via tesseract (if installed), else None."""
+    import shutil, tempfile
+    if not shutil.which("tesseract"):
+        return None
+    try:
+        from PIL import Image, ImageOps
+        import io
+        im = Image.open(io.BytesIO(png)).convert("RGBA")
+        bg = Image.new("RGBA", im.size, (255, 255, 255, 255))
+        g = Image.alpha_composite(bg, im).convert("L")
+        if sum(g.getdata()) / (g.size[0] * g.size[1]) < 128:  # light text on dark: invert
+            g = ImageOps.invert(g)
+        g = g.resize((g.size[0] * 6, g.size[1] * 6), Image.NEAREST)
+        g = ImageOps.expand(g, border=40, fill=255)
+        with tempfile.NamedTemporaryFile(suffix=".png") as f:
+            g.save(f.name)
+            r = subprocess.run(["tesseract", f.name, "stdout", "--psm", "7",
+                                "-c", "tessedit_char_whitelist=0123456789$,."], capture_output=True, text=True, timeout=30)
+        d = re.sub(r"[^\d]", "", r.stdout.split(".")[0])
+        return d or None
+    except Exception:
+        return None
+
+
+DIGITS_PROMPT = ("{where} has one row per date: a red label (D01, D02, ...) and an enlarged image of a whole-dollar "
+                 "amount. Read every digit exactly, character by character. The font may draw zero with a slash "
+                 "(Ø means 0). Ignore $ signs and commas. Return ONLY minified JSON like "
+                 "{{\"D01\":\"16209\",\"D02\":\"78342\"}} with the digits as strings, one entry per row, no prose.")
+
+
+def contact_sheet(images):
+    """One PNG: a labelled, 5x enlarged row per date image."""
+    from PIL import Image, ImageDraw
+    import io
+    rows = []
+    for code, png in images.items():
+        im = Image.open(io.BytesIO(png)).convert("RGBA")
+        bg = Image.new("RGBA", im.size, (255, 255, 255, 255))
+        im = Image.alpha_composite(bg, im).convert("RGB")
+        im = im.resize((im.size[0] * 5, im.size[1] * 5), Image.NEAREST)
+        row = Image.new("RGB", (im.size[0] + 160, im.size[1] + 20), "white")
+        ImageDraw.Draw(row).text((10, row.size[1] // 2 - 6), code, fill="red")
+        row.paste(im, (150, 10)); rows.append(row)
+    sheet = Image.new("RGB", (max(r.size[0] for r in rows), sum(r.size[1] for r in rows)), "white")
+    y = 0
+    for r in rows:
+        sheet.paste(r, (0, y)); y += r.size[1]
+    b = io.BytesIO(); sheet.save(b, "PNG")
+    return b.getvalue()
+
+
+def digits_answer(txt, images, who):
+    m = re.search(r"\{.*\}", txt or "", re.S)
+    obj = parse_json_safe(m.group(0)) if m else None
+    if not isinstance(obj, dict):
+        log(f"{who} digits: no JSON in reply")
+        return {}
+    return {k: re.sub(r"[^\d]", "", str(v)) for k, v in obj.items() if k in images and re.sub(r"[^\d]", "", str(v))}
+
+
+def gemini_read_digits(images):
+    """Same contact sheet, read by Gemini (the GitHub Actions backup has no Claude token). {} on any failure."""
+    if not GEMINI_KEY or not images:
+        return {}
+    try:
+        sheet = contact_sheet(images)
+        body = {"contents": [{"role": "user", "parts": [
+                    {"text": DIGITS_PROMPT.format(where="The attached image")},
+                    {"inline_data": {"mime_type": "image/png", "data": base64.b64encode(sheet).decode()}}]}],
+                "generationConfig": {"temperature": 0, "responseMimeType": "application/json", "maxOutputTokens": 1024}}
+        for model in dict.fromkeys([GEMINI_MODEL, "gemini-2.5-flash"]):
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+            code, raw = http_abs("POST", url, body, {"x-goog-api-key": GEMINI_KEY}, timeout=120)
+            if code != 200:
+                log(f"gemini digits {model} HTTP {code}"); continue
+            d = parse_json_safe(raw.decode("utf8", "ignore")) or {}
+            cand = (d.get("candidates") or [{}])[0]
+            txt = "".join(p.get("text", "") for p in cand.get("content", {}).get("parts", []))
+            got = digits_answer(txt, images, "gemini")
+            if got:
+                return got
+    except Exception as e:  # noqa
+        log("gemini digits error:", type(e).__name__)
+    return {}
+
+
+def claude_read_digits(images):
+    """Read {code: png} with the Claude CLI from one labelled, enlarged contact sheet. {code: "digits"} or {}."""
+    if not CLAUDE_TOKEN or not images:
+        return {}
+    import tempfile
+    try:
+        sheet = contact_sheet(images)
+        with tempfile.TemporaryDirectory(prefix="ga6-claude-") as d:
+            with open(os.path.join(d, "digits.png"), "wb") as f:
+                f.write(sheet)
+            prompt = DIGITS_PROMPT.format(where="digits.png in the current directory (open it with the Read tool)")
+            r = subprocess.run([CLAUDE_BIN, "-p", prompt, "--model", CLAUDE_MODEL,
+                                "--allowedTools", "Read(./digits.png)",
+                                "--disallowedTools", "Bash", "Write", "Edit", "WebFetch", "WebSearch", "Task",
+                                "--output-format", "text"],
+                               cwd=d, capture_output=True, text=True, timeout=240, env=claude_env(d))
+        if r.returncode != 0:
+            log("claude digits exit", r.returncode, (r.stderr or r.stdout)[-160:])
+            return {}
+        return digits_answer(r.stdout, images, "claude")
+    except Exception as e:  # noqa
+        log("claude digits error:", type(e).__name__, str(e)[:120])
+        return {}
+
+
+def read_digit_images(images, buckets):
+    """images {code: png}; buckets {code: bucket or None}. Returns {code: value} for the readings we trust."""
+    if not images:
+        return {}
+    tess = {c: tesseract_read(p) for c, p in images.items()}
+    tess = {c: v for c, v in tess.items() if v}
+    llm, who = claude_read_digits(images), "claude"
+    if len(llm) < len(images):
+        g = gemini_read_digits({c: p for c, p in images.items() if c not in llm})
+        if g:
+            llm = {**g, **llm}; who = "claude+gemini" if who and len(llm) > len(g) else "gemini"
+    log(f"digit images: {len(images)}; tesseract read {len(tess)}, {who} read {len(llm)}")
+    # Digit-shape consensus: the same glyph drawn in several images must be the same digit everywhere.
+    # The LLM reading weighs 3, tesseract 1 (tesseract misreads a slashed zero as 6 consistently).
+    gl = {c: glyphs(p) for c, p in images.items()}
+    votes = {}
+    for reading, weight in ((llm, 3), (tess, 1)):
+        for c, s in reading.items():
+            if len(gl.get(c, [])) == len(s):
+                for key, ch in zip(gl[c], s):
+                    votes.setdefault(key, {}).setdefault(ch, 0)
+                    votes[key][ch] += weight
+    glyph_digit = {}
+    for k, v in votes.items():
+        ranked = sorted(v.values(), reverse=True)
+        if len(ranked) == 1 or ranked[0] > ranked[1]:
+            glyph_digit[k] = max(v, key=v.get)
+    out = {}
+    for c in images:
+        b = buckets.get(c)
+        options = []
+        if gl.get(c) and all(k in glyph_digit for k in gl[c]):
+            options.append(("consensus", "".join(glyph_digit[k] for k in gl[c])))
+        for name, rd in (("llm", llm), ("tesseract", tess)):
+            if rd.get(c):
+                options.append((name, rd[c]))
+        pick = next((s for _, s in options if bucket_ok(int(s), b)), None)
+        if pick is None:
+            log(f"{c}: no reading fits bucket {b}: {options}")
+            continue
+        out[c] = float(pick)
+        if len({s for _, s in options}) > 1:
+            log(f"{c}: readings differ {options} -> {pick}")
+    return out
 
 
 def collect_strings(objs, extra):
@@ -760,11 +1092,39 @@ def extract():
     candidates = [("data", direct_values(objs)), ("tooltip", tooltip_values(dump["tooltips"])),
                   ("script", script_values(scripts)),
                   ("text", text_values(collect_strings(objs, [text] + list(page.get("canvas_text") or []))))]
+    # digit images: what a date click showed, else the page's embedded point images
+    readouts = dump.get("readouts") or []
+    pts = embedded_points(objs, scripts)
+    images = {}
+    for r in readouts:
+        if r.get("imgs") and not r.get("shot"):
+            images.setdefault(r["code"], png_bytes(r["imgs"][0]))
+    for c, p in pts.items():
+        if p.get("img"):
+            images.setdefault(c, p["img"])
+    for r in readouts:  # last resort: a screenshot of the readout element
+        if r.get("imgs") and r.get("shot"):
+            images.setdefault(r["code"], png_bytes(r["imgs"][0]))
+    images = {c: b for c, b in images.items() if b}
+    buckets = {c: p.get("bucket") for c, p in pts.items()}
+    rv = readout_values(readouts)
+    todo = {c: b for c, b in images.items() if c not in rv}
+    iv = read_digit_images(todo, buckets) if todo else {}
+    if rv or iv:
+        candidates.insert(0, ("readout+images", {**iv, **rv}))
+    # bucket-sized numbers (all tiny) are positions, not dollars
+    big = [c for c in candidates if len(c[1]) >= 3 and max(c[1].values()) >= 100]
+    candidates = [c for c in candidates if not (big and c[1] and max(c[1].values()) < 100)]
     src, values = max(candidates, key=lambda c: len(c[1]))  # max keeps the first of equals
+    if buckets:
+        off = [c for c, v in values.items() if not bucket_ok(v, buckets.get(c))]
+        if off:
+            log(f"values outside their bucket: {off}")
     log("direct extraction: " + ", ".join(f"{n}={len(v)}" for n, v in candidates) + f" -> {src}")
+
     assignment = find_assignment(objs, page.get("text", ""),
                                  " ".join(dump["tooltips"]) + " " + " ".join(page.get("canvas_text") or []) + " " + scripts)
-    expected = expected_codes(objs) | set(re.findall(r"\bD\d{2}\b", " ".join(page.get("canvas_text") or [])))
+    expected = expected_codes(objs) | set(re.findall(r"\bD\d{2}\b", " ".join(page.get("canvas_text") or []))) | {r["code"] for r in readouts} | set(pts)
     # Ask the LLM whenever we may be missing dates, not just when we found almost none:
     # a partial answer that repeats every attempt is worse than a filled-in one.
     need_llm = (len(values) < 3 or not assignment or not HEX_ID.fullmatch(assignment)
@@ -805,7 +1165,10 @@ def publish(result):
                 "Runs as a systemd service on an AWS server (polls every 30 s); .github/workflows/watch.yml\n"
                 "is a GitHub Actions backup that takes over if the server goes quiet.\n"
                 "Steps: poll /night-chart-status -> when active open /questionData in headless Chromium ->\n"
-                "dump chart-library data, SVG/DOM data, hover tooltips and JSON responses -> read exact values\n"
+                "dump chart-library data, SVG/DOM data, hover tooltips and JSON responses -> click every date\n"
+                "button (D01, D02, ...) and read the readout; when the exact value is a digit image, read it with\n"
+                "tesseract and Claude, reconcile digit shapes across images and check it against the point's bucket\n"
+                "(value ~ bucket x $5,000) -> read exact values\n"
                 "-> write report.json -> commit -> POST permalink to the grader.\n"
                 "Secret GA6_QUERY is supplied from the environment and is not in the repo.\n\n"
                 "----- dump_chart.py -----\n" + src)

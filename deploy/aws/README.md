@@ -41,7 +41,8 @@ echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 REPO=OWNER/NAME                                     # <- your repo from README section 4
 git clone "https://github.com/$REPO.git" ~/ga6-night-chart
 cd ~/ga6-night-chart
-python3 -m venv .venv && .venv/bin/pip install -q playwright
+python3 -m venv .venv && .venv/bin/pip install -q playwright pillow
+sudo apt-get install -y -qq tesseract-ocr   # reads the digit-image values on the chart
 sudo .venv/bin/python -m playwright install-deps chromium
 .venv/bin/python -m playwright install chromium
 .venv/bin/python -c "from playwright.sync_api import sync_playwright as s; p=s().start(); b=p.chromium.launch(); print('chromium ok'); b.close(); p.stop()"
