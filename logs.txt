@@ -7161,3 +7161,6 @@
 2026-12-17 21:37:19 EVENT [warn] takeover: AWS watcher went quiet — GitHub Actions backup is now checking every 30s
 2026-12-17 21:37:22 chart is OPEN (best so far 0, attempt 1/8)
 2026-12-17 21:37:22 EVENT [success] chart_open: Chart is OPEN — actions watcher is extracting and submitting now
+2026-12-17 21:37:46 extraction incomplete (assignment='ENTIAL', 0/? dates); trying LLM fallback
+2026-12-17 21:37:46 attempt failed: RuntimeError could not extract assignment/values (assignment='ENTIAL', dates=0)
+2026-12-17 21:37:46 EVENT [error] attempt_failed: Attempt 1/8 failed: RuntimeError: could not extract assignment/values (assignment='ENTIAL', dates=0)
