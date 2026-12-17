@@ -6500,3 +6500,5 @@
 2026-12-17 01:10:44 status error: RuntimeError status HTTP 500
 2026-12-17 01:11:14 status error: RuntimeError status HTTP 500
 2026-12-17 01:11:45 EVENT [info] status_ok: GA6 status checks are working again
+2026-12-17 01:11:46 no chart open
+2026-12-17 01:12:17 no chart open
