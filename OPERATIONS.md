@@ -284,3 +284,19 @@ Setup from scratch: [README.md](README.md) (people), [AGENTS.md](AGENTS.md) (age
   8/8, tesseract 1/8 (reads 0 as 6). `gemini-flash-latest` gave 503/timeouts, `gemini-2.5-flash`
   404 on the old key. The Claude subscription token can stop working without warning (401):
   rotate it with `deploy/aws/ga6-set-claude-token.sh`.
+
+
+## 2026-12-17 evening: grader rules + Claude agent last resort
+
+Faculty update on Q2 marks: report.json must be at the repo root linked at a commit SHA, README.md and
+extract.txt must be in that commit, and the assignment ID must match the login email. The watcher already
+did the first two; now:
+
+- **Hex id gate** (7224d03): no report is published or submitted unless the assignment is 24 lowercase hex.
+  A bad id fails the attempt and the page is re-read on the next cycle.
+- **Claude agent** (a5d3269): after `AGENT_AFTER=3` failed attempts (exception or a wrong grade; grader HTTP
+  errors don't count) in one chart window, one `claude -p` run over the saved page files, timeout
+  `AGENT_TIMEOUT=420` s, tools `Read(./**) Glob Grep` only. Its answer must pass the hex-id, all-dates and
+  bucket checks; the watcher publishes and submits it. Called at most once per window; events
+  `agent_start`, `agent_done`, `agent_failed` on the dashboard. Needs a working Claude token.
+- Tests: 70/70 on the server (E9 agent recovers, E10 failed agent is never called again).

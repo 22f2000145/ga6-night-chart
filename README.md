@@ -282,6 +282,12 @@ gh secret delete GA6_QUERY --repo "$REPO"; gh secret delete GEMINI_API_KEY --rep
   secret. `tests/test_watcher.py` checks both.
 * The LLM fallback gets only the screenshot. Claude runs with Read-only access to `chart.png`, an
   empty HOME, and no tokens in its environment.
+* Last resort, once per chart window: after 3 failed attempts, a Claude agent studies the saved
+  page files (text, scripts, digit images, screenshots) on its own. It has read-only tools inside an
+  empty folder: no Bash, Write or web, and no exam link, token or email. The watcher checks its answer
+  (24-hex id, every date, bucket fit) and does the commit and submit itself. If the agent fails, it is
+  not called again for that window.
+* A report is never published unless the assignment id is the 24-character hex id.
 * The dashboard token stays in your browser and is sent only to `api.github.com`, which the CSP
   enforces.
 * Keep `CHECK_SECONDS=30`, the cadence the question itself uses.
