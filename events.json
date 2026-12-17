@@ -1,5 +1,13 @@
 [
  {
+  "id": "1797469886089-aws",
+  "t": "2026-12-17T01:11:26Z",
+  "host": "aws",
+  "level": "info",
+  "kind": "status_ok",
+  "text": "GA6 status checks are working again"
+ },
+ {
   "id": "1797471176054-actions",
   "t": "2026-12-17T01:32:56Z",
   "host": "actions",
@@ -464,19 +472,11 @@
   "text": "Full mark recorded (score 1). Watcher stopped."
  },
  {
-  "id": "1797543055908-actions",
-  "t": "2026-12-17T21:30:55Z",
+  "id": "1797543153584-actions",
+  "t": "2026-12-17T21:32:33Z",
   "host": "actions",
   "level": "warn",
   "kind": "takeover",
   "text": "AWS watcher went quiet \u2014 GitHub Actions backup is now checking every 30s"
- },
- {
-  "id": "1797543058743-actions",
-  "t": "2026-12-17T21:30:58Z",
-  "host": "actions",
-  "level": "success",
-  "kind": "done",
-  "text": "Full mark recorded (score 1). Watcher stopped."
  }
 ]
