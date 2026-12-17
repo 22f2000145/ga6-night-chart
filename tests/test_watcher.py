@@ -28,7 +28,7 @@ D_CLAUDE = "sk-ant-oat01-" + "E" * 40
 DECOYS = [D_EMAIL, D_SIGN, urllib.parse.quote(D_SIGN, safe=""), urllib.parse.quote(D_EMAIL, safe=""), D_GH, D_CLAUDE,
           "DECOYsign", "DDDDDDDDDDDDDDDDDDDD", "EEEEEEEEEEEEEEEEEEEE"]
 TRUTH = {"D01": 1240, "D02": 1875, "D03": 603, "D04": 2210}
-ASSIGNMENT = "A7Q-912"
+ASSIGNMENT = "0a1b2c3d4e5f60718293a4b5"  # real ids are 24-hex; the watcher refuses others
 
 results = []
 
@@ -324,6 +324,15 @@ def unit_tests():
     check("U5 hex id without a colon", fa([], "CONFIDENTIAL Assignment " + HEX_ASG) == HEX_ASG)
     check("U5 lone hex id in tooltip/canvas text", fa([], "CONFIDENTIAL", "D01 " + HEX_ASG + " Revenue") == HEX_ASG)
     check("U5 short labelled id still works", fa([], "Assignment: A7Q-912") == "A7Q-912")
+    rh = m.require_hex_id
+    def refused(v):
+        try:
+            rh(v); return False
+        except RuntimeError:
+            return True
+    check("U7 hex id accepted for publishing", rh(HEX_ASG) == HEX_ASG)
+    check("U7 non-hex ids never published (ENTIAL, short, uppercase, 23/25 chars, None)",
+          all(refused(v) for v in ("ENTIAL", "A7Q-912", HEX_ASG.upper(), HEX_ASG[:-1], HEX_ASG + "0", None)))
     check("U5 JSON key wins", fa([{"assignmentId": HEX_ASG}], "Assignment: A7Q-912") == HEX_ASG)
     check("U5 a secret is never accepted as the id", fa([], "Assignment: " + D_GH) is None)
     tv = m.tooltip_values(["D01 Revenue: $43,863", "x || D02 Revenue: $68,561", "D01 D02 D03",

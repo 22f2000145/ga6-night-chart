@@ -862,6 +862,14 @@ def plausible_id(v):
             and any(c.isdigit() for c in v) and not leaks(v))
 
 
+def require_hex_id(assignment):
+    """The grader only awards a report whose assignment is this login's 24-hex id: never publish anything else."""
+    if not (isinstance(assignment, str) and HEX_ID.fullmatch(assignment)):
+        raise RuntimeError(f"assignment id {assignment!r} is not a 24-character hex id; not publishing "
+                           "(will re-extract next cycle)")
+    return assignment
+
+
 def find_assignment(objs, text, extra_text=""):
     """Assignment id, most reliable source first. Real ids so far are 24 hex characters."""
     for root in objs:
@@ -1149,6 +1157,7 @@ def extract():
             log(f"after fallback: {len(values)} dates")
     if not values or not assignment:
         raise RuntimeError(f"could not extract assignment/values (assignment={assignment!r}, dates={len(values)})")
+    require_hex_id(assignment)
     return {"assignment": assignment, "values": {k: int(round(v)) for k, v in values.items()}}
 
 
