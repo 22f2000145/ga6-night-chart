@@ -129,7 +129,7 @@ def observatory_html(slashed=None):
                       for i, p in enumerate(pts))
     buttons = "".join(f"<button>{k}</button>" for k in OBS)
     return f"""<!doctype html><html><body><h2>Revenue observatory</h2>
-<p style="color:#eee;font-size:40px">CONFIDENTIAL</p><p>Assignment ID: {HEX_ASG}</p>
+<p style="color:#eee;font-size:40px">CONFIDENTIAL</p><p>{"" if S.hide_id else "Assignment ID: " + HEX_ASG}</p>
 <svg width="700" height="330">{circles}</svg><div id="dates">{buttons}</div>
 <div id="tooltip" style="display:none"><span id="tl"></span> <img id="ti" alt="value"></div>
 <script>
@@ -156,6 +156,7 @@ class State:
         self.page = "svg"             # svg | canvas | observatory
         self.slashed = True           # observatory digit images draw zero with a slash
         self.submit_fail = 0          # refuse this many submits with the 17-Dec grader error
+        self.hide_id = False          # observatory page without a readable assignment id (forces failures)
 
 
 S = State()
@@ -512,6 +513,74 @@ def e2e_tests():
     check("E8 exact values read from the clicked tooltip images", rep.get("values") == OBS,
           (rep, [l for l in out.splitlines() if "digit" in l or "reading" in l or "bucket" in l or "extraction" in l][-12:]))
     check("E8 assignment id read past the CONFIDENTIAL watermark", rep.get("assignment") == HEX_ASG, rep)
+    histories.append(everything_published(d) + out)
+
+    # E9/E10 Claude agent (last resort): the id is hidden so every normal attempt fails; after AGENT_AFTER=3
+    # failures a stand-in agent runs ONCE in a sandbox. E9: it answers -> published + graded.
+    # E10: it fails -> never called again; normal attempts carry on and nothing wrong is published.
+    def fake_agent(answer):
+        fd = tempfile.mkdtemp(prefix="ga6-fakeagent-")
+        calls = os.path.join(fd, "calls.txt")
+        src = (f"#!{PY}\nimport json,os,sys\nargs=' '.join(sys.argv)\n"
+               f"obs={json.dumps({k: str(v) for k, v in OBS.items()})}\n"
+               "if 'digits.png' in args: print(json.dumps(obs)); sys.exit()\n"
+               "if 'last-resort' not in args: print('{}'); sys.exit()\n"
+               "leak=[k for k in os.environ if k.startswith(('GA6_','GH_','GITHUB_'))]\n"
+               "for r,_,fs in os.walk('.'):\n"
+               "    for f in fs:\n"
+               f"        b=open(os.path.join(r,f),'rb').read()\n"
+               f"        if {D_SIGN.encode()!r} in b or {D_GH.encode()!r} in b or {D_EMAIL.encode()!r} in b: leak.append(f)\n"
+               "files=sorted(os.path.join(r,f) for r,_,fs in os.walk('.') for f in fs if '.home' not in r)\n"
+               f"open({calls!r},'a').write(json.dumps({{'leak':leak,'files':files,'tools':sys.argv}})+'\\n')\n"
+               f"print({answer!r})\n")
+        fk = os.path.join(fd, "claude"); open(fk, "w").write(src); os.chmod(fk, 0o755)
+        return fk, calls
+
+    def agent_calls(calls):
+        return [json.loads(l) for l in open(calls)] if os.path.exists(calls) else []
+
+    good = json.dumps({"assignment": HEX_ASG, "values": OBS})
+    fk, calls = fake_agent(good)
+    S.reset(); S.open_after = 2; S.page = "observatory"; S.slashed = True; S.hide_id = True
+    d, work = fresh_repo()
+    p = start(work, POLL_SECONDS=200, MAX_ATTEMPTS=6, AGENT_AFTER=3, CLAUDE_CODE_OAUTH_TOKEN=D_CLAUDE, CLAUDE_BIN=fk)
+    try:
+        out, _ = p.communicate(timeout=260)
+    except subprocess.TimeoutExpired:
+        p.kill(); out = p.communicate()[0]
+    rep = json.load(open(os.path.join(work, "report.json"))) if os.path.exists(os.path.join(work, "report.json")) else {}
+    ac = agent_calls(calls)
+    fails_before = out.count("attempt failed:")
+    check("E9 agent started only after 3 failed attempts", fails_before == 3 and len(ac) == 1, (fails_before, len(ac)))
+    check("E9 agent answer published (hex id + exact values) and graded", rep == {"assignment": HEX_ASG, "values": OBS}
+          and S.score == 1 and p.returncode == 0, (rep, out[-300:]))
+    check("E9 agent sandbox: no GA6 link / GitHub token / email in env or files", ac and not ac[0]["leak"], ac and ac[0]["leak"])
+    check("E9 agent got the page files + digit images", ac and {"./page_text.txt", "./errors.txt", "./images/D01.png"}
+          <= set(ac[0]["files"]), ac and ac[0]["files"])
+    check("E9 agent tools: read-only, no Bash/Write/Web", ac and "Read(./**)" in ac[0]["tools"]
+          and all(x in ac[0]["tools"] for x in ("Bash", "Write", "WebFetch")), ac and ac[0]["tools"])
+    check("E9 events: agent_start + agent_done", all(k in kinds(work) for k in ("agent_start", "agent_done")), kinds(work))
+    histories.append(everything_published(d) + out)
+
+    fk, calls = fake_agent("I could not work it out.")
+    S.reset(); S.open_after = 2; S.page = "observatory"; S.slashed = True; S.hide_id = True
+    d, work = fresh_repo()
+    p = start(work, POLL_SECONDS=200, MAX_ATTEMPTS=6, AGENT_AFTER=3, CLAUDE_CODE_OAUTH_TOKEN=D_CLAUDE, CLAUDE_BIN=fk)
+    out = ""
+    try:
+        t0 = time.time()
+        while time.time() - t0 < 240 and out.count("attempt cap reached") < 2:
+            line = p.stdout.readline()
+            if not line:
+                break
+            out += line
+    finally:
+        p.kill(); out += p.communicate()[0] or ""
+    check("E10 failed agent is called exactly once (never again)", len(agent_calls(calls)) == 1 and
+          out.count("attempt failed:") == 6, (len(agent_calls(calls)), out.count("attempt failed:")))
+    check("E10 nothing published and nothing submitted without a hex id",
+          not os.path.exists(os.path.join(work, "report.json")) and not S.submits, S.submits)
+    check("E10 agent_failed event says it won't be called again", "agent_failed" in kinds(work), kinds(work))
     histories.append(everything_published(d) + out)
 
     # "::add-mask::<value>" is GitHub Actions' own masking command (consumed by the runner, never shown)
