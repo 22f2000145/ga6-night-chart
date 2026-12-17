@@ -7154,3 +7154,6 @@
 2026-12-17 20:19:48 extraction incomplete (assignment='ENTIAL', 0/? dates); trying LLM fallback
 2026-12-17 20:19:48 attempt failed: RuntimeError could not extract assignment/values (assignment='ENTIAL', dates=0)
 2026-12-17 20:19:48 EVENT [error] attempt_failed: Attempt 8/8 failed: RuntimeError: could not extract assignment/values (assignment='ENTIAL', dates=0)
+2026-12-17 20:20:20 chart is OPEN (best so far 0, attempt 9/8)
+2026-12-17 20:20:20 attempt cap reached; still watching status
+2026-12-17 20:20:20 EVENT [error] attempt_cap: All 8 attempts used while the chart was open; still watching
